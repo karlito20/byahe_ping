@@ -1,0 +1,466 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../routes/domain/route_plan.dart';
+import '../../settings/domain/alert_settings.dart';
+import '../../settings/providers/alert_settings_providers.dart';
+import '../domain/route_monitor.dart';
+import '../providers/commute_providers.dart';
+import 'commute_history_providers.dart';
+import 'commute_alert_sheet.dart';
+import '../services/alert_notification_service.dart';
+import '../services/location_service.dart';
+
+enum _CommuteStatus { idle, running, paused, ended }
+
+class CommuteScreen extends ConsumerStatefulWidget {
+  const CommuteScreen({required this.route, required this.userId, super.key});
+
+  final SavedRoute route;
+  final String userId;
+
+  @override
+  ConsumerState<CommuteScreen> createState() => _CommuteScreenState();
+}
+
+class _CommuteScreenState extends ConsumerState<CommuteScreen> {
+  StreamSubscription<Position>? _positionSubscription;
+  RouteMonitor? _monitor;
+  RouteMonitorUpdate? _monitorUpdate;
+  Position? _position;
+  _CommuteStatus _status = _CommuteStatus.idle;
+  String? _errorMessage;
+  String? _lastAlertMessage;
+  bool _showLocationSettingsButton = false;
+  bool _showAppSettingsButton = false;
+  bool _isStarting = false;
+  bool _isEnding = false;
+  DateTime? _startedAt;
+  int _alertCount = 0;
+  AlertSettings? _alertSettings;
+
+  bool get _hasActiveSession =>
+      _status == _CommuteStatus.running || _status == _CommuteStatus.paused;
+
+  Future<void> _startMonitoring() async {
+    setState(() {
+      _isStarting = true;
+      _errorMessage = null;
+      _showLocationSettingsButton = false;
+      _showAppSettingsButton = false;
+    });
+    try {
+      final userSettings = await ref
+          .read(alertSettingsRepositoryProvider)
+          .watchSettings(widget.userId)
+          .first;
+      await ref.read(locationServiceProvider).ensureBackgroundLocationAccess();
+      await ref.read(alertNotificationServiceProvider).ensureReady();
+
+      _monitor ??= RouteMonitor(
+        route: widget.route.plan.points,
+        destination: widget.route.plan.destination,
+        destinationRadiusMeters: userSettings.destinationRadiusMeters
+            .toDouble(),
+        deviationThresholdMeters: userSettings.deviationThresholdMeters
+            .toDouble(),
+        consecutiveDeviationReadings: userSettings.consecutiveDeviationReadings,
+      );
+      await _positionSubscription?.cancel();
+      _positionSubscription = ref
+          .read(locationServiceProvider)
+          .positionStream()
+          .listen(_handlePosition, onError: _handleLocationError);
+      if (mounted) {
+        setState(() {
+          _status = _CommuteStatus.running;
+          _alertSettings = userSettings;
+          _startedAt ??= DateTime.now();
+          _isStarting = false;
+        });
+      }
+    } on LocationAccessException catch (error) {
+      if (mounted) {
+        setState(() {
+          _errorMessage = error.message;
+          _showLocationSettingsButton = error.openLocationSettings;
+          _showAppSettingsButton = error.openAppSettings;
+          _isStarting = false;
+        });
+      }
+    } on NotificationPermissionException catch (error) {
+      if (mounted) {
+        setState(() {
+          _errorMessage = error.toString();
+          _isStarting = false;
+        });
+      }
+    } on FirebaseException catch (error) {
+      if (mounted) {
+        setState(() {
+          _errorMessage =
+              error.message ?? 'Commute settings could not be loaded.';
+          _isStarting = false;
+        });
+      }
+    } on PlatformException catch (error) {
+      if (mounted) {
+        setState(() {
+          _errorMessage =
+              error.message ?? 'Android could not start location monitoring.';
+          _isStarting = false;
+        });
+      }
+    }
+  }
+
+  void _handlePosition(Position position) {
+    if (!mounted || _status != _CommuteStatus.running) return;
+    final monitor = _monitor;
+    if (monitor == null) return;
+
+    final point = LatLng(position.latitude, position.longitude);
+    final update = monitor.update(point);
+    setState(() {
+      _position = position;
+      _monitorUpdate = update;
+      _alertCount += update.alerts.length;
+    });
+    for (final alert in update.alerts) {
+      unawaited(_sendAlert(alert));
+    }
+  }
+
+  void _handleLocationError(Object error) {
+    if (!mounted) return;
+    setState(() {
+      _errorMessage = 'Location updates stopped: $error';
+      _status = _CommuteStatus.paused;
+    });
+    unawaited(_positionSubscription?.cancel());
+    _positionSubscription = null;
+  }
+
+  Future<void> _sendAlert(CommuteAlert alert) async {
+    try {
+      await presentCommuteAlert(
+        context: context,
+        alert: alert,
+        settings: _alertSettings ?? const AlertSettings(),
+        notificationService: ref.read(alertNotificationServiceProvider),
+      );
+      if (mounted) {
+        setState(
+          () => _lastAlertMessage =
+              alert.type == CommuteAlertType.destinationNearby
+              ? 'Destination nearby'
+              : 'Route deviation detected',
+        );
+      }
+    } on PlatformException catch (error) {
+      if (mounted) {
+        setState(
+          () => _errorMessage =
+              error.message ?? 'Could not display a commute alert.',
+        );
+      }
+    }
+  }
+
+  Future<void> _pauseMonitoring() async {
+    await _positionSubscription?.cancel();
+    _positionSubscription = null;
+    if (mounted) setState(() => _status = _CommuteStatus.paused);
+  }
+
+  Future<void> _endMonitoring() async {
+    if (_isEnding || _status == _CommuteStatus.ended) return;
+    if (mounted) setState(() => _isEnding = true);
+    await _positionSubscription?.cancel();
+    _positionSubscription = null;
+    final startedAt = _startedAt;
+    if (startedAt != null) {
+      try {
+        await ref
+            .read(commuteHistoryRepositoryProvider)
+            .saveCompletedCommute(
+              userId: widget.userId,
+              routeId: widget.route.id,
+              routeName: widget.route.name,
+              startedAt: startedAt,
+              durationSeconds: DateTime.now().difference(startedAt).inSeconds,
+              alertCount: _alertCount,
+              distanceMeters: widget.route.plan.distanceMeters,
+            );
+      } on FirebaseException catch (error) {
+        if (mounted) {
+          setState(
+            () => _errorMessage =
+                error.message ?? 'Commute history could not be saved.',
+          );
+        }
+      }
+    }
+    if (mounted) {
+      setState(() {
+        _status = _CommuteStatus.ended;
+        _isEnding = false;
+      });
+    }
+  }
+
+  Future<void> _openRequiredSettings({required bool locationServices}) async {
+    final service = ref.read(locationServiceProvider);
+    if (locationServices) {
+      await service.openLocationSettings();
+    } else {
+      await service.openAppSettings();
+    }
+  }
+
+  Future<void> _confirmEndAndExit() async {
+    final shouldEnd = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Commute monitoring is active'),
+        content: const Text(
+          'End this commute before leaving the monitoring screen?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Stay here'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('End commute'),
+          ),
+        ],
+      ),
+    );
+    if (shouldEnd != true || !mounted) return;
+    await _endMonitoring();
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  @override
+  void dispose() {
+    unawaited(_positionSubscription?.cancel());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final route = widget.route.plan;
+    final currentPoint = _position == null
+        ? null
+        : LatLng(_position!.latitude, _position!.longitude);
+
+    return PopScope(
+      canPop: !_hasActiveSession,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && _hasActiveSession) unawaited(_confirmEndAndExit());
+      },
+      child: Scaffold(
+        appBar: AppBar(title: Text(widget.route.name)),
+        body: SafeArea(
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      _statusLabel,
+                      style: theme.textTheme.titleMedium,
+                      textAlign: TextAlign.center,
+                    ),
+                    if (_monitorUpdate case final update?) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        '${update.distanceToDestinationMeters.round()} m to '
+                        'destination · ${update.distanceToRouteMeters.round()} '
+                        'm from route',
+                        textAlign: TextAlign.center,
+                      ),
+                    ] else if (_status == _CommuteStatus.running) ...[
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Waiting for an accurate GPS reading…',
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
+                    if (_lastAlertMessage case final message?) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        message,
+                        style: TextStyle(color: theme.colorScheme.primary),
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
+                    if (_errorMessage case final message?) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        message,
+                        style: TextStyle(color: theme.colorScheme.error),
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
+                    if (_showLocationSettingsButton ||
+                        _showAppSettingsButton) ...[
+                      const SizedBox(height: 8),
+                      OutlinedButton(
+                        onPressed: () => _openRequiredSettings(
+                          locationServices: _showLocationSettingsButton,
+                        ),
+                        child: Text(
+                          _showLocationSettingsButton
+                              ? 'Open location settings'
+                              : 'Open app settings',
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              Expanded(
+                child: FlutterMap(
+                  options: MapOptions(
+                    initialCenter: route.origin,
+                    initialZoom: 14,
+                  ),
+                  children: [
+                    TileLayer(
+                      urlTemplate:
+                          'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                      userAgentPackageName: 'com.karlito20.byahe_ping',
+                    ),
+                    PolylineLayer(
+                      polylines: [
+                        Polyline(
+                          points: route.points,
+                          strokeWidth: 5,
+                          color: theme.colorScheme.primary,
+                        ),
+                      ],
+                    ),
+                    MarkerLayer(
+                      markers: [
+                        Marker(
+                          point: route.destination,
+                          width: 40,
+                          height: 40,
+                          child: Icon(
+                            Icons.location_on,
+                            color: theme.colorScheme.error,
+                            size: 36,
+                          ),
+                        ),
+                        if (currentPoint case final point?)
+                          Marker(
+                            point: point,
+                            width: 40,
+                            height: 40,
+                            child: Icon(
+                              Icons.my_location,
+                              color: theme.colorScheme.tertiary,
+                              size: 30,
+                            ),
+                          ),
+                      ],
+                    ),
+                    const RichAttributionWidget(
+                      attributions: [
+                        TextSourceAttribution(
+                          '© OpenStreetMap contributors — '
+                          'openstreetmap.org/copyright',
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: _buildControls(),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  String get _statusLabel => switch (_status) {
+    _CommuteStatus.idle => 'Ready to start commute monitoring',
+    _CommuteStatus.running => 'Commute monitoring active',
+    _CommuteStatus.paused => 'Commute monitoring paused',
+    _CommuteStatus.ended => 'Commute ended',
+  };
+
+  Widget _buildControls() {
+    return switch (_status) {
+      _CommuteStatus.idle => FilledButton.icon(
+        onPressed: _isStarting ? null : _startMonitoring,
+        icon: _isStarting
+            ? const SizedBox.square(
+                dimension: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : const Icon(Icons.play_arrow),
+        label: Text(_isStarting ? 'Starting…' : 'Start commute'),
+      ),
+      _CommuteStatus.running => Row(
+        children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: _pauseMonitoring,
+              icon: const Icon(Icons.pause),
+              label: const Text('Pause'),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: FilledButton.icon(
+              onPressed: _isEnding ? null : _endMonitoring,
+              icon: const Icon(Icons.stop),
+              label: const Text('End commute'),
+            ),
+          ),
+        ],
+      ),
+      _CommuteStatus.paused => Row(
+        children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: _isStarting ? null : _startMonitoring,
+              icon: const Icon(Icons.play_arrow),
+              label: Text(_isStarting ? 'Resuming…' : 'Resume'),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: FilledButton.icon(
+              onPressed: _isEnding ? null : _endMonitoring,
+              icon: const Icon(Icons.stop),
+              label: const Text('End commute'),
+            ),
+          ),
+        ],
+      ),
+      _CommuteStatus.ended => FilledButton(
+        onPressed: () => Navigator.of(context).pop(),
+        child: const Text('Back to saved routes'),
+      ),
+    };
+  }
+}

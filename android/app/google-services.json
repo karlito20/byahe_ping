@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "317387755417",
+    "project_id": "byaheping-2fb1e",
+    "storage_bucket": "byaheping-2fb1e.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:317387755417:android:6f1d81b432ca488cba0d08",
+        "android_client_info": {
+          "package_name": "com.karlito20.byahe_ping"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD2oItuQK_gWFY-dQzGQpRXhwDZhimI0nw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
