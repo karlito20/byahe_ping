@@ -271,17 +271,35 @@ class _AccountSettingsFormState extends ConsumerState<_AccountSettingsForm> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SegmentedButton<ThemeMode>(
-                segments: const [
-                  ButtonSegment(value: ThemeMode.system, label: Text('System')),
-                  ButtonSegment(value: ThemeMode.light, label: Text('Light')),
-                  ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
-                ],
-                selected: {themeMode},
-                onSelectionChanged: _isSavingTheme
-                    ? null
-                    : (selection) =>
-                          unawaited(_saveThemeMode(selection.single)),
+              InputDecorator(
+                decoration: const InputDecoration(labelText: 'Theme mode'),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<ThemeMode>(
+                    value: themeMode,
+                    isExpanded: true,
+                    items: const [
+                      DropdownMenuItem(
+                        value: ThemeMode.system,
+                        child: Text('System default'),
+                      ),
+                      DropdownMenuItem(
+                        value: ThemeMode.light,
+                        child: Text('Light'),
+                      ),
+                      DropdownMenuItem(
+                        value: ThemeMode.dark,
+                        child: Text('Dark'),
+                      ),
+                    ],
+                    onChanged: _isSavingTheme
+                        ? null
+                        : (value) {
+                            if (value != null) {
+                              unawaited(_saveThemeMode(value));
+                            }
+                          },
+                  ),
+                ),
               ),
               if (_isSavingTheme) ...[
                 const SizedBox(height: 12),

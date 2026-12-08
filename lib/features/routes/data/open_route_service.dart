@@ -50,10 +50,11 @@ class OpenRouteService {
           .toList(growable: false),
     };
     if (viaPoints.isNotEmpty) {
+      // ORS requires positive radiuses or -1; null entries can fail server-side.
       requestBody['radiuses'] = [
-        null,
+        350,
         ...List<double>.filled(viaPoints.length, 35),
-        null,
+        350,
       ];
     }
 

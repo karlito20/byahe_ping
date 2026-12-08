@@ -68,7 +68,7 @@ void main() {
           [120.99, 14.61],
           [121.0, 14.62],
         ]);
-        expect(body['radiuses'], [null, 35.0, null]);
+        expect(body['radiuses'], [350, 35.0, 350]);
         return http.Response(
           jsonEncode({
             'features': [

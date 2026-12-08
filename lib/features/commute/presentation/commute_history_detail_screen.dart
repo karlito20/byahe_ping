@@ -360,6 +360,10 @@ class _CommuteHistoryDetailScreenState
                   value: _formatDate(widget.data['startedAt']),
                 ),
                 _DetailRow(
+                  label: 'Completed',
+                  value: _formatDate(widget.data['endedAt']),
+                ),
+                _DetailRow(
                   label: 'Starting point',
                   value: _formatCoordinate(origin),
                 ),
