@@ -109,3 +109,26 @@ This log records implementation decisions and validation for Byahe Ping.
   regular Android local notification with the saved sound/vibration choices.
 - Compile checks only: analyzer reported no diagnostics and the Android debug
   APK built. No automated or device interaction tests were run.
+
+## 2026-12-08 — GPS location, place search, commute map
+
+- Route planning now requests foreground location on entry, recenters to the
+  first available GPS fix, continuously updates a heading-arrow user marker,
+  offers an explicit “Use my location” origin action, and provides a recenter
+  button after manual map movement.
+- Added place search via the HEIGIT OpenRouteService geocoding endpoint with a
+  Philippines country boundary; results can set whichever route point is
+  selected.
+- Commute monitoring now gets a current fix before subscribing to updates,
+  follows the live location until the user pans, and shows remaining distance
+  along the route, approximate ETA, arrival clock time, and distance from route.
+  ETA extrapolates the original ORS route time and does not include live traffic.
+- Verified the built merged Android manifest includes background location,
+  notification, location foreground-service permissions and a location-typed
+  service. Minimum SDK remains API 30.
+- Validation: focused ORS/place-search and route-monitor tests passed,
+  `flutter analyze` reported no issues, Android debug APK build succeeded, and
+  `git diff --check` passed.
+- No Android device/emulator was attached (`flutter devices` only listed Linux
+  and Chrome), so live sensor updates, screen lock continuation, notification
+  delivery, and physical vibration remain unverified on hardware.

@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../commute/services/location_service.dart';
 import '../data/open_route_service.dart';
 import '../data/saved_routes_repository.dart';
 import '../domain/route_plan.dart';
@@ -28,11 +32,20 @@ class RoutePlannerScreen extends ConsumerStatefulWidget {
 class _RoutePlannerScreenState extends ConsumerState<RoutePlannerScreen> {
   static const _defaultMapCenter = LatLng(14.5995, 120.9842);
 
+  final _mapController = MapController();
+  final _searchController = TextEditingController();
+  StreamSubscription<Position>? _locationSubscription;
+  Position? _currentPosition;
   LatLng? _origin;
   LatLng? _destination;
   RoutePlan? _route;
+  List<PlaceSearchResult> _searchResults = const [];
   _RoutePointTarget _target = _RoutePointTarget.origin;
   String? _errorMessage;
+  bool _isLocating = false;
+  bool _isSearching = false;
+  bool _mapReady = false;
+  bool _followUser = true;
   bool _isRouting = false;
   bool _isSaving = false;
 
@@ -46,10 +59,22 @@ class _RoutePlannerScreenState extends ConsumerState<RoutePlannerScreen> {
       _route = initialRoute.plan;
       _target = _RoutePointTarget.destination;
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _locateUser(selectAsOrigin: false);
+    });
+  }
+
+  @override
+  void dispose() {
+    unawaited(_locationSubscription?.cancel());
+    _mapController.dispose();
+    _searchController.dispose();
+    super.dispose();
   }
 
   void _selectPoint(LatLng point) {
     setState(() {
+      _followUser = false;
       if (_target == _RoutePointTarget.origin) {
         _origin = point;
       } else {
@@ -57,7 +82,110 @@ class _RoutePlannerScreenState extends ConsumerState<RoutePlannerScreen> {
       }
       _route = null;
       _errorMessage = null;
+      _searchResults = const [];
     });
+  }
+
+  Future<void> _locateUser({
+    required bool selectAsOrigin,
+    bool showErrors = true,
+  }) async {
+    if (_isLocating) return;
+    setState(() {
+      _isLocating = true;
+      if (showErrors) _errorMessage = null;
+    });
+    final service = ref.read(routeLocationServiceProvider);
+    try {
+      await service.ensureForegroundLocationAccess();
+      final position = await service.getCurrentPosition();
+      if (!mounted) return;
+      final point = LatLng(position.latitude, position.longitude);
+      setState(() {
+        _currentPosition = position;
+        _followUser = true;
+        _isLocating = false;
+        if (selectAsOrigin) {
+          _origin = point;
+          _target = _RoutePointTarget.destination;
+          _route = null;
+          _searchResults = const [];
+        }
+      });
+      if (_mapReady) _mapController.move(point, 15);
+
+      await _locationSubscription?.cancel();
+      _locationSubscription = service.foregroundPositionStream().listen(
+        (update) {
+          if (!mounted) return;
+          final location = LatLng(update.latitude, update.longitude);
+          setState(() => _currentPosition = update);
+          if (_followUser && _mapReady) _mapController.move(location, 15);
+        },
+        onError: (Object error) {
+          if (!mounted) return;
+          setState(
+            () => _errorMessage = 'Live location updates stopped: $error',
+          );
+        },
+      );
+    } on LocationAccessException catch (error) {
+      if (mounted) {
+        setState(() {
+          _isLocating = false;
+          if (showErrors) _errorMessage = error.message;
+        });
+        if (error.openAppSettings) {
+          await service.openAppSettings();
+        } else if (error.openLocationSettings) {
+          await service.openLocationSettings();
+        }
+      }
+    } on TimeoutException {
+      if (mounted) {
+        setState(() {
+          _isLocating = false;
+          if (showErrors) {
+            _errorMessage = 'Could not get a GPS fix. Check location is enabled and try again.';
+          }
+        });
+      }
+    } on Exception catch (error) {
+      if (mounted) {
+        setState(() {
+          _isLocating = false;
+          if (showErrors) _errorMessage = 'Could not get your location: $error';
+        });
+      }
+    }
+  }
+
+  Future<void> _searchPlaces() async {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _isSearching = true;
+      _errorMessage = null;
+      _searchResults = const [];
+    });
+    try {
+      final results = await ref
+          .read(openRouteServiceProvider)
+          .searchPlaces(_searchController.text);
+      if (mounted) {
+        setState(() {
+          _searchResults = results;
+          _isSearching = false;
+          if (results.isEmpty) _errorMessage = 'No matching places found.';
+        });
+      }
+    } on OpenRouteServiceException catch (error) {
+      if (mounted) {
+        setState(() {
+          _isSearching = false;
+          _errorMessage = error.message;
+        });
+      }
+    }
   }
 
   Future<void> _buildRoute() async {
@@ -145,6 +273,7 @@ class _RoutePlannerScreenState extends ConsumerState<RoutePlannerScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final userPosition = _currentPosition;
     final markers = <Marker>[
       if (_origin case final origin?)
         Marker(
@@ -168,6 +297,33 @@ class _RoutePlannerScreenState extends ConsumerState<RoutePlannerScreen> {
             color: theme.colorScheme.error,
           ),
         ),
+      if (userPosition case final position?)
+        Marker(
+          point: LatLng(position.latitude, position.longitude),
+          width: 52,
+          height: 52,
+          child: Container(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: theme.colorScheme.primaryContainer,
+              border: Border.all(color: theme.colorScheme.surface, width: 3),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.25),
+                  blurRadius: 8,
+                ),
+              ],
+            ),
+            child: Transform.rotate(
+              angle: position.heading * 3.141592653589793 / 180,
+              child: Icon(
+                Icons.navigation,
+                size: 28,
+                color: theme.colorScheme.primary,
+              ),
+            ),
+          ),
+        ),
     ];
 
     return Scaffold(
@@ -180,9 +336,83 @@ class _RoutePlannerScreenState extends ConsumerState<RoutePlannerScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text(
-                    'Select a point, then tap the map. Set both an origin and '
-                    'a destination to request a road-route suggestion.',
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _searchController,
+                          textInputAction: TextInputAction.search,
+                          onSubmitted: (_) => _searchPlaces(),
+                          decoration: const InputDecoration(
+                            hintText: 'Search places in the Philippines',
+                            prefixIcon: Icon(Icons.search),
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      IconButton.filled(
+                        tooltip: 'Search places',
+                        onPressed: _isSearching ? null : _searchPlaces,
+                        icon: _isSearching
+                            ? const SizedBox.square(
+                                dimension: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.search),
+                      ),
+                    ],
+                  ),
+                  if (_searchResults.isNotEmpty)
+                    Container(
+                      constraints: const BoxConstraints(maxHeight: 180),
+                      margin: const EdgeInsets.only(top: 4),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surfaceContainer,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: _searchResults.length,
+                        separatorBuilder: (_, _) => const Divider(height: 1),
+                        itemBuilder: (context, index) {
+                          final result = _searchResults[index];
+                          return ListTile(
+                            dense: true,
+                            leading: const Icon(Icons.place_outlined),
+                            title: Text(
+                              result.label,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            onTap: () {
+                              _searchController.text = result.label;
+                              _selectPoint(result.location);
+                              _mapController.move(result.location, 15);
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: _isLocating
+                        ? null
+                        : () => _locateUser(selectAsOrigin: true),
+                    icon: _isLocating
+                        ? const SizedBox.square(
+                            dimension: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.my_location),
+                    label: Text(
+                      _isLocating
+                          ? 'Finding your location…'
+                          : 'Use my location',
+                    ),
                   ),
                   const SizedBox(height: 12),
                   SegmentedButton<_RoutePointTarget>(
@@ -214,35 +444,85 @@ class _RoutePlannerScreenState extends ConsumerState<RoutePlannerScreen> {
               ),
             ),
             Expanded(
-              child: FlutterMap(
-                options: MapOptions(
-                  initialCenter: _origin ?? _defaultMapCenter,
-                  initialZoom: 13,
-                  onTap: (_, point) => _selectPoint(point),
-                ),
+              child: Stack(
                 children: [
-                  TileLayer(
-                    urlTemplate:
-                        'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                    userAgentPackageName: 'com.karlito20.byahe_ping',
-                  ),
-                  if (_route case final route?)
-                    PolylineLayer(
-                      polylines: [
-                        Polyline(
-                          points: route.points,
-                          strokeWidth: 5,
-                          color: theme.colorScheme.primary,
-                        ),
-                      ],
+                  FlutterMap(
+                    mapController: _mapController,
+                    options: MapOptions(
+                      initialCenter:
+                          _origin ??
+                          (userPosition == null
+                              ? _defaultMapCenter
+                              : LatLng(
+                                  userPosition.latitude,
+                                  userPosition.longitude,
+                                )),
+                      initialZoom: 13,
+                      onMapReady: () {
+                        _mapReady = true;
+                        if (userPosition != null) {
+                          _mapController.move(
+                            LatLng(
+                              userPosition.latitude,
+                              userPosition.longitude,
+                            ),
+                            15,
+                          );
+                        }
+                      },
+                      onTap: (_, point) {
+                        setState(() => _followUser = false);
+                        _selectPoint(point);
+                      },
+                      onPositionChanged: (_, hasGesture) {
+                        if (hasGesture) _followUser = false;
+                      },
                     ),
-                  if (markers.isNotEmpty) MarkerLayer(markers: markers),
-                  const RichAttributionWidget(
-                    attributions: [
-                      TextSourceAttribution(
-                        '© OpenStreetMap contributors — openstreetmap.org/copyright',
+                    children: [
+                      TileLayer(
+                        urlTemplate:
+                            'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                        userAgentPackageName: 'com.karlito20.byahe_ping',
+                      ),
+                      if (_route case final route?)
+                        PolylineLayer(
+                          polylines: [
+                            Polyline(
+                              points: route.points,
+                              strokeWidth: 5,
+                              color: theme.colorScheme.primary,
+                            ),
+                          ],
+                        ),
+                      if (markers.isNotEmpty) MarkerLayer(markers: markers),
+                      const RichAttributionWidget(
+                        attributions: [
+                          TextSourceAttribution(
+                            '© OpenStreetMap contributors — '
+                            'openstreetmap.org/copyright',
+                          ),
+                        ],
                       ),
                     ],
+                  ),
+                  Positioned(
+                    right: 16,
+                    bottom: 16,
+                    child: FloatingActionButton.small(
+                      heroTag: 'planner_recenter',
+                      tooltip: 'Recenter on my location',
+                      onPressed: _currentPosition == null
+                          ? () => _locateUser(selectAsOrigin: false)
+                          : () {
+                              final position = _currentPosition!;
+                              setState(() => _followUser = true);
+                              _mapController.move(
+                                LatLng(position.latitude, position.longitude),
+                                15,
+                              );
+                            },
+                      child: const Icon(Icons.my_location),
+                    ),
                   ),
                 ],
               ),

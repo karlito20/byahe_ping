@@ -18,6 +18,31 @@ class LocationAccessException implements Exception {
 }
 
 class LocationService {
+  Future<void> ensureForegroundLocationAccess() async {
+    if (!await Geolocator.isLocationServiceEnabled()) {
+      throw const LocationAccessException(
+        'Turn on device location to use your current position.',
+        openLocationSettings: true,
+      );
+    }
+
+    var permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.denied) {
+      permission = await Geolocator.requestPermission();
+    }
+    if (permission == LocationPermission.denied) {
+      throw const LocationAccessException(
+        'Location permission is needed to use your current position.',
+      );
+    }
+    if (permission == LocationPermission.deniedForever) {
+      throw const LocationAccessException(
+        'Allow location access in app settings to use your current position.',
+        openAppSettings: true,
+      );
+    }
+  }
+
   Future<void> ensureBackgroundLocationAccess() async {
     if (!Platform.isAndroid) {
       throw const LocationAccessException(
@@ -60,6 +85,25 @@ class LocationService {
   Future<bool> openAppSettings() => Geolocator.openAppSettings();
 
   Future<bool> openLocationSettings() => Geolocator.openLocationSettings();
+
+  Future<Position> getCurrentPosition() {
+    return Geolocator.getCurrentPosition(
+      locationSettings: const LocationSettings(
+        accuracy: LocationAccuracy.high,
+        timeLimit: Duration(seconds: 20),
+      ),
+    );
+  }
+
+  Stream<Position> foregroundPositionStream() {
+    return Geolocator.getPositionStream(
+      locationSettings: AndroidSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 2,
+        intervalDuration: const Duration(seconds: 2),
+      ),
+    );
+  }
 
   Stream<Position> positionStream() {
     if (!Platform.isAndroid) {

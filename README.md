@@ -32,6 +32,18 @@ Geolocator runs the location stream with an Android foreground notification and
 wake lock while the commute is active. The app does not automatically restart
 monitoring after the user force-stops it.
 
+Route planning requests foreground location permission when opened, centers
+the map on a GPS fix when available, and exposes a “Use my location” action to
+set the current position as the origin. Place search uses the configured local
+OpenRouteService key and restricts results to the Philippines. The map shows a
+heading arrow based on GPS course while moving; it is not a compass heading
+when stationary.
+
+During a commute, the map follows the live position until the user pans away.
+The recenter button restores follow mode. Remaining distance is measured along
+the saved route geometry; ETA is estimated using the original ORS route time
+and distance, not live traffic.
+
 The manifest declares coarse/fine and background location, location
 foreground-service, notifications, and vibration permissions. Background
 location is a restricted Android/Google Play permission and should only be

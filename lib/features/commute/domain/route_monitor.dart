@@ -15,11 +15,15 @@ class RouteMonitorUpdate {
   const RouteMonitorUpdate({
     required this.distanceToDestinationMeters,
     required this.distanceToRouteMeters,
+    required this.distanceRemainingMeters,
+    required this.estimatedSecondsRemaining,
     required this.alerts,
   });
 
   final double distanceToDestinationMeters;
   final double distanceToRouteMeters;
+  final double distanceRemainingMeters;
+  final double estimatedSecondsRemaining;
   final List<CommuteAlert> alerts;
 }
 
@@ -27,6 +31,8 @@ class RouteMonitor {
   RouteMonitor({
     required List<LatLng> route,
     required this.destination,
+    this.routeDistanceMeters = 0,
+    this.routeDurationSeconds = 0,
     this.destinationRadiusMeters = 500,
     this.deviationThresholdMeters = 150,
     this.consecutiveDeviationReadings = 3,
@@ -46,6 +52,8 @@ class RouteMonitor {
 
   final List<LatLng> _route;
   final LatLng destination;
+  final double routeDistanceMeters;
+  final double routeDurationSeconds;
   final double destinationRadiusMeters;
   final double deviationThresholdMeters;
   final int consecutiveDeviationReadings;
@@ -60,7 +68,8 @@ class RouteMonitor {
       position,
       destination,
     );
-    final distanceToRoute = _distanceToRouteMeters(position);
+    final projection = _projectOntoRoute(position);
+    final distanceToRoute = projection.distanceMeters;
     final alerts = <CommuteAlert>[];
 
     if (distanceToDestination <= destinationRadiusMeters) {
@@ -97,11 +106,19 @@ class RouteMonitor {
     return RouteMonitorUpdate(
       distanceToDestinationMeters: distanceToDestination,
       distanceToRouteMeters: distanceToRoute,
+      distanceRemainingMeters: projection.distanceRemainingMeters,
+      estimatedSecondsRemaining: routeDistanceMeters <= 0
+          ? 0
+          : routeDurationSeconds *
+                projection.distanceRemainingMeters /
+                routeDistanceMeters,
       alerts: List.unmodifiable(alerts),
     );
   }
 
-  double _distanceToRouteMeters(LatLng position) {
+  ({double distanceMeters, double distanceRemainingMeters}) _projectOntoRoute(
+    LatLng position,
+  ) {
     final latitudeRadians = position.latitude * _degreesToRadians;
     final routePoints = _route
         .map((point) {
@@ -119,6 +136,8 @@ class RouteMonitor {
         .toList(growable: false);
 
     var closestDistance = double.infinity;
+    var distanceRemaining = 0.0;
+    var bestRemaining = 0.0;
     for (var index = 0; index < routePoints.length - 1; index++) {
       final start = routePoints[index];
       final end = routePoints[index + 1];
@@ -132,11 +151,20 @@ class RouteMonitor {
                 .toDouble();
       final nearestX = start.x + projection * deltaX;
       final nearestY = start.y + projection * deltaY;
-      closestDistance = math.min(
-        closestDistance,
-        math.sqrt(nearestX * nearestX + nearestY * nearestY),
-      );
+      final distance = math.sqrt(nearestX * nearestX + nearestY * nearestY);
+      final segmentLength = math.sqrt(lengthSquared);
+      distanceRemaining += segmentLength;
+      if (distance < closestDistance) {
+        closestDistance = distance;
+        bestRemaining =
+            segmentLength * (1 - projection) +
+            distanceRemaining -
+            segmentLength;
+      }
     }
-    return closestDistance;
+    return (
+      distanceMeters: closestDistance,
+      distanceRemainingMeters: bestRemaining,
+    );
   }
 }

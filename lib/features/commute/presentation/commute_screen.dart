@@ -31,6 +31,7 @@ class CommuteScreen extends ConsumerStatefulWidget {
 }
 
 class _CommuteScreenState extends ConsumerState<CommuteScreen> {
+  final _mapController = MapController();
   StreamSubscription<Position>? _positionSubscription;
   RouteMonitor? _monitor;
   RouteMonitorUpdate? _monitorUpdate;
@@ -42,6 +43,7 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
   bool _showAppSettingsButton = false;
   bool _isStarting = false;
   bool _isEnding = false;
+  bool _followUser = true;
   DateTime? _startedAt;
   int _alertCount = 0;
   AlertSettings? _alertSettings;
@@ -67,12 +69,22 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
       _monitor ??= RouteMonitor(
         route: widget.route.plan.points,
         destination: widget.route.plan.destination,
+        routeDistanceMeters: widget.route.plan.distanceMeters,
+        routeDurationSeconds: widget.route.plan.durationSeconds,
         destinationRadiusMeters: userSettings.destinationRadiusMeters
             .toDouble(),
         deviationThresholdMeters: userSettings.deviationThresholdMeters
             .toDouble(),
         consecutiveDeviationReadings: userSettings.consecutiveDeviationReadings,
       );
+      final initialPosition = await ref
+          .read(locationServiceProvider)
+          .getCurrentPosition();
+      _position = initialPosition;
+      final initialUpdate = _monitor!.update(
+        LatLng(initialPosition.latitude, initialPosition.longitude),
+      );
+      _monitorUpdate = initialUpdate;
       await _positionSubscription?.cancel();
       _positionSubscription = ref
           .read(locationServiceProvider)
@@ -85,6 +97,9 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
           _startedAt ??= DateTime.now();
           _isStarting = false;
         });
+        for (final alert in initialUpdate.alerts) {
+          unawaited(_sendAlert(alert));
+        }
       }
     } on LocationAccessException catch (error) {
       if (mounted) {
@@ -118,6 +133,13 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
           _isStarting = false;
         });
       }
+    } on TimeoutException {
+      if (mounted) {
+        setState(() {
+          _errorMessage = 'No GPS fix was received. Move outdoors or check device location.';
+          _isStarting = false;
+        });
+      }
     }
   }
 
@@ -133,6 +155,9 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
       _monitorUpdate = update;
       _alertCount += update.alerts.length;
     });
+    if (_followUser) {
+      _mapController.move(point, 16);
+    }
     for (final alert in update.alerts) {
       unawaited(_sendAlert(alert));
     }
@@ -253,6 +278,7 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
   @override
   void dispose() {
     unawaited(_positionSubscription?.cancel());
+    _mapController.dispose();
     super.dispose();
   }
 
@@ -287,9 +313,13 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
                     if (_monitorUpdate case final update?) ...[
                       const SizedBox(height: 8),
                       Text(
-                        '${update.distanceToDestinationMeters.round()} m to '
-                        'destination · ${update.distanceToRouteMeters.round()} '
-                        'm from route',
+                        '${_formatDistance(update.distanceRemainingMeters)} '
+                        'remaining · ETA ${_formatEta(update.estimatedSecondsRemaining)}',
+                        textAlign: TextAlign.center,
+                      ),
+                      Text(
+                        'Arrival around ${_estimatedArrival(update.estimatedSecondsRemaining)}'
+                        ' · ${update.distanceToRouteMeters.round()} m from route',
                         textAlign: TextAlign.center,
                       ),
                     ] else if (_status == _CommuteStatus.running) ...[
@@ -333,58 +363,117 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
                 ),
               ),
               Expanded(
-                child: FlutterMap(
-                  options: MapOptions(
-                    initialCenter: route.origin,
-                    initialZoom: 14,
-                  ),
+                child: Stack(
                   children: [
-                    TileLayer(
-                      urlTemplate:
-                          'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                      userAgentPackageName: 'com.karlito20.byahe_ping',
-                    ),
-                    PolylineLayer(
-                      polylines: [
-                        Polyline(
-                          points: route.points,
-                          strokeWidth: 5,
-                          color: theme.colorScheme.primary,
+                    FlutterMap(
+                      mapController: _mapController,
+                      options: MapOptions(
+                        initialCenter: route.origin,
+                        initialZoom: 14,
+                        onMapReady: () {
+                          final position = _position;
+                          if (position != null) {
+                            _mapController.move(
+                              LatLng(position.latitude, position.longitude),
+                              16,
+                            );
+                          }
+                        },
+                        onPositionChanged: (_, hasGesture) {
+                          if (hasGesture) _followUser = false;
+                        },
+                      ),
+                      children: [
+                        TileLayer(
+                          urlTemplate:
+                              'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                          userAgentPackageName: 'com.karlito20.byahe_ping',
                         ),
-                      ],
-                    ),
-                    MarkerLayer(
-                      markers: [
-                        Marker(
-                          point: route.destination,
-                          width: 40,
-                          height: 40,
-                          child: Icon(
-                            Icons.location_on,
-                            color: theme.colorScheme.error,
-                            size: 36,
-                          ),
-                        ),
-                        if (currentPoint case final point?)
-                          Marker(
-                            point: point,
-                            width: 40,
-                            height: 40,
-                            child: Icon(
-                              Icons.my_location,
-                              color: theme.colorScheme.tertiary,
-                              size: 30,
+                        PolylineLayer(
+                          polylines: [
+                            Polyline(
+                              points: route.points,
+                              strokeWidth: 5,
+                              color: theme.colorScheme.primary,
                             ),
-                          ),
-                      ],
-                    ),
-                    const RichAttributionWidget(
-                      attributions: [
-                        TextSourceAttribution(
-                          '© OpenStreetMap contributors — '
-                          'openstreetmap.org/copyright',
+                          ],
+                        ),
+                        MarkerLayer(
+                          markers: [
+                            Marker(
+                              point: route.destination,
+                              width: 40,
+                              height: 40,
+                              child: Icon(
+                                Icons.location_on,
+                                color: theme.colorScheme.error,
+                                size: 36,
+                              ),
+                            ),
+                            if (currentPoint case final point?)
+                              Marker(
+                                point: point,
+                                width: 52,
+                                height: 52,
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: theme.colorScheme.primaryContainer,
+                                    border: Border.all(
+                                      color: theme.colorScheme.surface,
+                                      width: 3,
+                                    ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black.withValues(
+                                          alpha: 0.25,
+                                        ),
+                                        blurRadius: 8,
+                                      ),
+                                    ],
+                                  ),
+                                  child: Transform.rotate(
+                                    angle:
+                                        (_position?.heading ?? 0) *
+                                        3.141592653589793 /
+                                        180,
+                                    child: Icon(
+                                      Icons.navigation,
+                                      color: theme.colorScheme.primary,
+                                      size: 28,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const RichAttributionWidget(
+                          attributions: [
+                            TextSourceAttribution(
+                              '© OpenStreetMap contributors — '
+                              'openstreetmap.org/copyright',
+                            ),
+                          ],
                         ),
                       ],
+                    ),
+                    Positioned(
+                      right: 16,
+                      bottom: 16,
+                      child: FloatingActionButton.small(
+                        heroTag: 'commute_recenter',
+                        tooltip: 'Recenter on my location',
+                        onPressed: () {
+                          final position = _position;
+                          if (position == null) return;
+                          setState(() => _followUser = true);
+                          _mapController.move(
+                            LatLng(position.latitude, position.longitude),
+                            16,
+                          );
+                        },
+                        child: const Icon(Icons.my_location),
+                      ),
                     ),
                   ],
                 ),
@@ -406,6 +495,27 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
     _CommuteStatus.paused => 'Commute monitoring paused',
     _CommuteStatus.ended => 'Commute ended',
   };
+
+  String _formatDistance(double meters) {
+    if (meters >= 1000) return '${(meters / 1000).toStringAsFixed(1)} km';
+    return '${meters.round()} m';
+  }
+
+  String _formatEta(double seconds) {
+    final minutes = (seconds / 60).ceil();
+    if (minutes >= 60) {
+      return '${minutes ~/ 60} h ${minutes % 60} min';
+    }
+    return '$minutes min';
+  }
+
+  String _estimatedArrival(double seconds) {
+    final arrival = DateTime.now().add(Duration(seconds: seconds.round()));
+    final hour = arrival.hour % 12 == 0 ? 12 : arrival.hour % 12;
+    final minute = arrival.minute.toString().padLeft(2, '0');
+    final suffix = arrival.hour >= 12 ? 'PM' : 'AM';
+    return '$hour:$minute $suffix';
+  }
 
   Widget _buildControls() {
     return switch (_status) {

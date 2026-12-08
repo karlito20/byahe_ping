@@ -100,4 +100,39 @@ void main() {
       );
     });
   });
+
+  group('OpenRouteService.searchPlaces', () {
+    test('searches the ORS geocoder and parses place coordinates', () async {
+      final client = MockClient((request) async {
+        expect(request.method, 'GET');
+        expect(
+          request.url.origin + request.url.path,
+          'https://api.heigit.org/openrouteservice/geocode/search',
+        );
+        expect(request.url.queryParameters['text'], 'Quezon City');
+        expect(request.url.queryParameters['boundary.country'], 'PH');
+        expect(request.headers['Authorization'], 'test-key');
+        return http.Response(
+          jsonEncode({
+            'features': [
+              {
+                'geometry': {
+                  'coordinates': [121.0437, 14.676],
+                },
+                'properties': {'label': 'Quezon City, Philippines'},
+              },
+            ],
+          }),
+          200,
+        );
+      });
+      final service = OpenRouteService(client: client, apiKey: 'test-key');
+
+      final results = await service.searchPlaces('Quezon City');
+
+      expect(results, hasLength(1));
+      expect(results.single.label, 'Quezon City, Philippines');
+      expect(results.single.location, const LatLng(14.676, 121.0437));
+    });
+  });
 }

@@ -56,5 +56,22 @@ void main() {
       expect(monitor.update(onRoutePoint).alerts, isEmpty);
       expect(monitor.update(offRoutePoint).alerts, hasLength(1));
     });
+
+    test('calculates remaining route distance and estimated time', () {
+      final monitor = RouteMonitor(
+        route: route,
+        destination: destination,
+        routeDistanceMeters: 2000,
+        routeDurationSeconds: 1200,
+        destinationRadiusMeters: 100,
+        deviationThresholdMeters: 150,
+        consecutiveDeviationReadings: 3,
+      );
+
+      final update = monitor.update(const LatLng(14.6, 120.99));
+
+      expect(update.distanceRemainingMeters, closeTo(1078, 80));
+      expect(update.estimatedSecondsRemaining, closeTo(647, 50));
+    });
   });
 }
