@@ -10,8 +10,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../commute/services/location_service.dart';
 import '../data/open_route_service.dart';
 import '../data/saved_routes_repository.dart';
+import '../domain/jeepney_route.dart';
 import '../domain/route_plan.dart';
 import '../providers/route_providers.dart';
+import 'jeepney_route_selection_screen.dart';
 
 enum _RoutePointTarget { origin, destination }
 
@@ -47,6 +49,7 @@ class _RoutePlannerScreenState extends ConsumerState<RoutePlannerScreen> {
   bool _mapReady = false;
   bool _followUser = true;
   bool _isRouting = false;
+  bool _isSelectingJeepneyRoute = false;
   bool _isSaving = false;
 
   @override
@@ -81,6 +84,7 @@ class _RoutePlannerScreenState extends ConsumerState<RoutePlannerScreen> {
         _destination = point;
       }
       _route = null;
+      _isSelectingJeepneyRoute = false;
       _errorMessage = null;
       _searchResults = const [];
     });
@@ -210,11 +214,64 @@ class _RoutePlannerScreenState extends ConsumerState<RoutePlannerScreen> {
     }
   }
 
+  Future<void> _selectJeepneyRoute() async {
+    final origin = _origin;
+    final destination = _destination;
+    if (origin == null || destination == null || _isSelectingJeepneyRoute) {
+      return;
+    }
+
+    setState(() {
+      _isSelectingJeepneyRoute = true;
+      _errorMessage = null;
+    });
+    try {
+      final selection = await Navigator.of(context).push<JeepneyRouteSelection>(
+        MaterialPageRoute<JeepneyRouteSelection>(
+          builder: (_) => JeepneyRouteSelectionScreen(
+            origin: origin,
+            destination: destination,
+            currentPosition: _currentPosition == null
+                ? null
+                : LatLng(
+                    _currentPosition!.latitude,
+                    _currentPosition!.longitude,
+                  ),
+          ),
+        ),
+      );
+      if (!mounted || selection == null) return;
+
+      final route = selection.route;
+      final selectedPath = selection.path;
+      setState(() {
+        _route = RoutePlan(
+          origin: origin,
+          destination: destination,
+          points: selectedPath.points,
+          distanceMeters: selectedPath.distanceMeters,
+          durationSeconds: 0,
+          jeepneyRouteId: route.id,
+          jeepneyRouteNumber: route.number,
+          jeepneyRouteName: route.name,
+          jeepneyDirection: selectedPath.direction.name,
+        );
+        _searchResults = const [];
+      });
+    } finally {
+      if (mounted) setState(() => _isSelectingJeepneyRoute = false);
+    }
+  }
+
   Future<void> _saveRoute() async {
     final route = _route;
     if (route == null) return;
 
-    final nameController = TextEditingController();
+    final nameController = TextEditingController(
+      text: route.jeepneyRouteId == null
+          ? ''
+          : '${route.jeepneyRouteNumber} · ${route.jeepneyRouteName}',
+    );
     final name = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
@@ -543,15 +600,20 @@ class _RoutePlannerScreenState extends ConsumerState<RoutePlannerScreen> {
         children: [
           if (route != null) ...[
             Text(
-              '${(route.distanceMeters / 1000).toStringAsFixed(1)} km · '
-              '${(route.durationSeconds / 60).round()} min driving estimate',
+              route.jeepneyRouteId == null
+                  ? '${(route.distanceMeters / 1000).toStringAsFixed(1)} km · '
+                        '${(route.durationSeconds / 60).round()} min driving estimate'
+                  : '${route.jeepneyRouteNumber} · ${route.jeepneyRouteName}\n'
+                        '${(route.distanceMeters / 1000).toStringAsFixed(1)} km '
+                        'along selected jeepney path',
               style: theme.textTheme.titleMedium,
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 4),
-            const Text(
-              'This is a road-routing suggestion, not a jeepney or UV Express '
-              'route.',
+            Text(
+              route.jeepneyRouteId == null
+                  ? 'This is a road-routing suggestion, not a jeepney or UV Express route.'
+                  : 'Direction: ${JeepneyRouteDirection.values.firstWhere((direction) => direction.name == route.jeepneyDirection).label}. No travel-time estimate is available.',
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 8),
@@ -577,6 +639,26 @@ class _RoutePlannerScreenState extends ConsumerState<RoutePlannerScreen> {
                   )
                 : const Icon(Icons.alt_route),
             label: Text(_isRouting ? 'Finding route…' : 'Get road suggestion'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed:
+                _isSelectingJeepneyRoute ||
+                    _origin == null ||
+                    _destination == null
+                ? null
+                : _selectJeepneyRoute,
+            icon: _isSelectingJeepneyRoute
+                ? const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.directions_transit),
+            label: Text(
+              _isSelectingJeepneyRoute
+                  ? 'Loading jeepney routes…'
+                  : 'Select jeepney route',
+            ),
           ),
         ],
       ),

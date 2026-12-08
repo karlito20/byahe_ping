@@ -31,9 +31,11 @@ class SavedRoutesScreen extends ConsumerWidget {
                 leading: const Icon(Icons.route),
                 title: Text(route.name),
                 subtitle: Text(
-                  '${(route.plan.distanceMeters / 1000).toStringAsFixed(1)} km · '
-                  '${(route.plan.durationSeconds / 60).round()} min driving '
-                  'estimate',
+                  route.plan.jeepneyRouteId == null
+                      ? '${(route.plan.distanceMeters / 1000).toStringAsFixed(1)} km · '
+                            '${(route.plan.durationSeconds / 60).round()} min driving estimate'
+                      : 'Jeepney ${route.plan.jeepneyRouteNumber} · '
+                            '${(route.plan.distanceMeters / 1000).toStringAsFixed(1)} km along route',
                 ),
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(

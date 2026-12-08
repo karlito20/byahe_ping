@@ -132,3 +132,32 @@ This log records implementation decisions and validation for Byahe Ping.
 - No Android device/emulator was attached (`flutter devices` only listed Linux
   and Chrome), so live sensor updates, screen lock continuation, notification
   delivery, and physical vibration remain unverified on hardware.
+
+## 2026-12-08 — Jeepney route selection and route-based monitoring
+
+- Added the existing eight-route Davao GeoJSON as a Flutter asset, with a
+  tolerant parser for missing optional properties and invalid features.
+- Added a post-endpoint jeepney-route picker with route search, actual-geometry
+  proximity filtering, all-route browsing, map previews, landmark hints, and
+  explicit listed/reverse direction confirmation. Destinations more than
+  500 m from a candidate path are flagged and cannot be selected.
+- Added route-segment projection and ordered path extraction for closed loops.
+  Selected-route remaining distance, destination alerts, and deviation checks
+  now use the directed route section; progress is monotonic, low-accuracy GPS
+  readings are ignored for alert decisions, and deviation alerts re-arm only
+  after three valid on-route readings.
+- Saved routes persist only the selected route section plus route ID, number,
+  name, and direction. Active-commute state and completed history retain route
+  identifiers, direction, endpoints, and lifecycle status; continuous GPS
+  coordinates are not uploaded.
+- Added ODbL / Database Contents License and OpenStreetMap attribution and
+  described the dataset's inferred-geometry limitations in the app and
+  `docs/jeepney-routes.md`. No packages were added.
+- Validation: `flutter analyze`, all Flutter tests, Android debug APK build,
+  `git diff --check`, and Firestore emulator rule loading passed. Emulator
+  validation required JDK 25 because the default JDK 17 is unsupported by the
+  installed Firebase CLI.
+- Deploy the updated `firestore.rules` before testing active commute records,
+  jeepney route saves, or commute history against production Firestore. No
+  Android emulator/device is attached, so live GPS, locked-screen behavior,
+  notifications, and vibration still need on-device verification.

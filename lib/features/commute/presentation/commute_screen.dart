@@ -83,8 +83,24 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
       _position = initialPosition;
       final initialUpdate = _monitor!.update(
         LatLng(initialPosition.latitude, initialPosition.longitude),
+        horizontalAccuracyMeters: initialPosition.accuracy,
       );
       _monitorUpdate = initialUpdate;
+      _alertCount += initialUpdate.alerts.length;
+      final startedAt = _startedAt ?? DateTime.now();
+      if (_startedAt == null) {
+        await ref
+            .read(activeCommuteRepositoryProvider)
+            .start(
+              userId: widget.userId,
+              savedRoute: widget.route,
+              startedAt: startedAt,
+            );
+      } else {
+        await ref
+            .read(activeCommuteRepositoryProvider)
+            .setStatus(userId: widget.userId, status: 'active');
+      }
       await _positionSubscription?.cancel();
       _positionSubscription = ref
           .read(locationServiceProvider)
@@ -94,7 +110,7 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
         setState(() {
           _status = _CommuteStatus.running;
           _alertSettings = userSettings;
-          _startedAt ??= DateTime.now();
+          _startedAt ??= startedAt;
           _isStarting = false;
         });
         for (final alert in initialUpdate.alerts) {
@@ -149,7 +165,10 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
     if (monitor == null) return;
 
     final point = LatLng(position.latitude, position.longitude);
-    final update = monitor.update(point);
+    final update = monitor.update(
+      point,
+      horizontalAccuracyMeters: position.accuracy,
+    );
     setState(() {
       _position = position;
       _monitorUpdate = update;
@@ -171,6 +190,22 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
     });
     unawaited(_positionSubscription?.cancel());
     _positionSubscription = null;
+    unawaited(_markCommutePaused());
+  }
+
+  Future<void> _markCommutePaused() async {
+    try {
+      await ref
+          .read(activeCommuteRepositoryProvider)
+          .setStatus(userId: widget.userId, status: 'paused');
+    } on FirebaseException catch (error) {
+      if (mounted) {
+        setState(
+          () => _errorMessage =
+              error.message ?? 'The paused commute state could not be saved.',
+        );
+      }
+    }
   }
 
   Future<void> _sendAlert(CommuteAlert alert) async {
@@ -202,6 +237,18 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
   Future<void> _pauseMonitoring() async {
     await _positionSubscription?.cancel();
     _positionSubscription = null;
+    try {
+      await ref
+          .read(activeCommuteRepositoryProvider)
+          .setStatus(userId: widget.userId, status: 'paused');
+    } on FirebaseException catch (error) {
+      if (mounted) {
+        setState(
+          () => _errorMessage =
+              error.message ?? 'The paused commute state could not be saved.',
+        );
+      }
+    }
     if (mounted) setState(() => _status = _CommuteStatus.paused);
   }
 
@@ -217,8 +264,9 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
             .read(commuteHistoryRepositoryProvider)
             .saveCompletedCommute(
               userId: widget.userId,
-              routeId: widget.route.id,
+              savedRouteId: widget.route.id,
               routeName: widget.route.name,
+              route: widget.route.plan,
               startedAt: startedAt,
               durationSeconds: DateTime.now().difference(startedAt).inSeconds,
               alertCount: _alertCount,
@@ -229,6 +277,16 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
           setState(
             () => _errorMessage =
                 error.message ?? 'Commute history could not be saved.',
+          );
+        }
+      }
+      try {
+        await ref.read(activeCommuteRepositoryProvider).end(widget.userId);
+      } on FirebaseException catch (error) {
+        if (mounted) {
+          setState(
+            () => _errorMessage =
+                error.message ?? 'The active commute could not be cleared.',
           );
         }
       }
@@ -313,13 +371,21 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
                     if (_monitorUpdate case final update?) ...[
                       const SizedBox(height: 8),
                       Text(
-                        '${_formatDistance(update.distanceRemainingMeters)} '
-                        'remaining · ETA ${_formatEta(update.estimatedSecondsRemaining)}',
+                        widget.route.plan.jeepneyRouteId == null
+                            ? '${_formatDistance(update.distanceRemainingMeters)} '
+                                  'remaining · ETA ${_formatEta(update.estimatedSecondsRemaining)}'
+                            : '${_formatDistance(update.distanceRemainingMeters)} '
+                                  'remaining along selected jeepney route',
                         textAlign: TextAlign.center,
                       ),
+                      if (widget.route.plan.jeepneyRouteId == null)
+                        Text(
+                          'Arrival around ${_estimatedArrival(update.estimatedSecondsRemaining)}',
+                          textAlign: TextAlign.center,
+                        ),
                       Text(
-                        'Arrival around ${_estimatedArrival(update.estimatedSecondsRemaining)}'
-                        ' · ${update.distanceToRouteMeters.round()} m from route',
+                        '${update.distanceToRouteMeters.round()} m from route'
+                        '${_position != null && _position!.accuracy > 100 ? ' · GPS accuracy is too low for alerts' : ''}',
                         textAlign: TextAlign.center,
                       ),
                     ] else if (_status == _CommuteStatus.running) ...[

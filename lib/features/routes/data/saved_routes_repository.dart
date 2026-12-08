@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../domain/jeepney_route.dart';
 import '../domain/route_plan.dart';
 
 class SavedRouteLimitException implements Exception {
@@ -43,7 +44,7 @@ class SavedRoutesRepository {
       throw const SavedRouteLimitException();
     }
 
-    await collection.add({
+    final data = <String, Object>{
       'name': name,
       'origin': _coordinateData(plan.origin),
       'destination': _coordinateData(plan.destination),
@@ -52,7 +53,16 @@ class SavedRoutesRepository {
       'durationSeconds': plan.durationSeconds,
       'createdAt': FieldValue.serverTimestamp(),
       'updatedAt': FieldValue.serverTimestamp(),
-    });
+    };
+    if (plan.jeepneyRouteId case final routeId?) {
+      data.addAll({
+        'jeepneyRouteId': routeId,
+        'jeepneyRouteNumber': plan.jeepneyRouteNumber!,
+        'jeepneyRouteName': plan.jeepneyRouteName!,
+        'jeepneyDirection': plan.jeepneyDirection!,
+      });
+    }
+    await collection.add(data);
   }
 
   Future<void> deleteRoute({required String userId, required String routeId}) {
@@ -72,11 +82,26 @@ class SavedRoutesRepository {
     final geometry = data['geometry'];
     final distance = data['distanceMeters'];
     final duration = data['durationSeconds'];
+    final jeepneyRouteId = data['jeepneyRouteId'];
+    final jeepneyRouteNumber = data['jeepneyRouteNumber'];
+    final jeepneyRouteName = data['jeepneyRouteName'];
+    final jeepneyDirection = data['jeepneyDirection'];
+    final hasJeepneyMetadata = data.keys.any(
+      (key) => key.startsWith('jeepney'),
+    );
     if (name is! String ||
         geometry is! List ||
         geometry.length < 2 ||
         distance is! num ||
-        duration is! num) {
+        duration is! num ||
+        (hasJeepneyMetadata &&
+            (jeepneyRouteId is! String ||
+                jeepneyRouteNumber is! String ||
+                jeepneyRouteName is! String ||
+                jeepneyDirection is! String ||
+                !JeepneyRouteDirection.values.any(
+                  (direction) => direction.name == jeepneyDirection,
+                )))) {
       throw const FormatException('A saved route has invalid data.');
     }
 
@@ -89,6 +114,10 @@ class SavedRoutesRepository {
         points: List.unmodifiable(geometry.map(_readCoordinate)),
         distanceMeters: distance.toDouble(),
         durationSeconds: duration.toDouble(),
+        jeepneyRouteId: jeepneyRouteId as String?,
+        jeepneyRouteNumber: jeepneyRouteNumber as String?,
+        jeepneyRouteName: jeepneyRouteName as String?,
+        jeepneyDirection: jeepneyDirection as String?,
       ),
     );
   }
