@@ -2,9 +2,9 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/app_widgets.dart';
 import '../domain/route_plan.dart';
 import '../providers/route_providers.dart';
-import '../../commute/presentation/commute_screen.dart';
 import 'route_planner_screen.dart';
 
 class SavedRoutesScreen extends ConsumerWidget {
@@ -20,59 +20,74 @@ class SavedRoutesScreen extends ConsumerWidget {
       body: routes.when(
         data: (items) {
           if (items.isEmpty) {
-            return const Center(child: Text('You have no saved routes yet.'));
+            return const AppEmptyState(
+              icon: Icons.route_outlined,
+              title: 'No saved routes',
+              description:
+                  'Saved destinations will appear here after a route is saved.',
+            );
           }
-          return ListView.separated(
-            itemCount: items.length,
-            separatorBuilder: (_, _) => const Divider(height: 1),
-            itemBuilder: (context, index) {
-              final route = items[index];
-              return ListTile(
-                leading: const Icon(Icons.route),
-                title: Text(route.name),
-                subtitle: Text(
-                  route.plan.jeepneyRouteId == null
-                      ? '${(route.plan.distanceMeters / 1000).toStringAsFixed(1)} km · '
-                            '${(route.plan.durationSeconds / 60).round()} min driving estimate'
-                      : 'Jeepney ${route.plan.jeepneyRouteNumber} · '
-                            '${(route.plan.distanceMeters / 1000).toStringAsFixed(1)} km along route',
-                ),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) =>
-                        RoutePlannerScreen(userId: userId, initialRoute: route),
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+            children: [
+              const AppSectionHeading(
+                title: 'Saved routes',
+                description: 'Destinations available for route planning.',
+              ),
+              const SizedBox(height: 14),
+              for (final route in items) ...[
+                AppPanel(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
                   ),
-                ),
-                trailing: Wrap(
-                  children: [
-                    IconButton(
-                      tooltip: 'Start commute',
-                      onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) =>
-                              CommuteScreen(route: route, userId: userId),
+                  child: ListTile(
+                    leading: Icon(
+                      Icons.route_outlined,
+                      color: Theme.of(context).colorScheme.primary,
+                      size: 28,
+                    ),
+                    title: Text(route.name),
+                    subtitle: Text(
+                      '${(route.plan.distanceMeters / 1000).toStringAsFixed(1)} km route',
+                    ),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => RoutePlannerScreen(
+                          userId: userId,
+                          initialRoute: route,
                         ),
                       ),
-                      icon: const Icon(Icons.play_arrow),
                     ),
-                    IconButton(
+                    trailing: IconButton(
                       tooltip: 'Delete route',
                       onPressed: () => _deleteRoute(context, ref, route),
                       icon: const Icon(Icons.delete_outline),
+                      color: Theme.of(context).colorScheme.error,
                     ),
-                  ],
+                  ),
                 ),
-              );
-            },
+                const SizedBox(height: 10),
+              ],
+            ],
           );
         },
-        error: (error, stackTrace) => Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text('Could not load saved routes: $error'),
+        error: (error, stackTrace) => AppEmptyState(
+          icon: Icons.cloud_off_outlined,
+          title: 'Could not load saved routes',
+          description: error.toString(),
+          action: FilledButton.icon(
+            onPressed: () => ref.invalidate(savedRoutesProvider(userId)),
+            icon: const Icon(Icons.refresh),
+            label: const Text('Retry'),
           ),
         ),
-        loading: () => const Center(child: CircularProgressIndicator()),
+        loading: () => const Center(
+          child: SizedBox.square(
+            dimension: 28,
+            child: CircularProgressIndicator(strokeWidth: 2.5),
+          ),
+        ),
       ),
     );
   }
@@ -92,9 +107,12 @@ class SavedRoutesScreen extends ConsumerWidget {
             onPressed: () => Navigator.pop(context, false),
             child: const Text('Cancel'),
           ),
-          FilledButton(
+          TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.error,
+            ),
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete'),
+            child: const Text('Delete route'),
           ),
         ],
       ),

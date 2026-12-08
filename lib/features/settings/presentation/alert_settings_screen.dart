@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/app_widgets.dart';
 import '../domain/alert_settings.dart';
 import '../providers/alert_settings_providers.dart';
 import '../../commute/domain/route_monitor.dart';
@@ -25,10 +26,14 @@ class AlertSettingsScreen extends ConsumerWidget {
           userId: userId,
           initialSettings: value,
         ),
-        error: (error, stackTrace) => Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text('Could not load alert settings: $error'),
+        error: (error, stackTrace) => AppEmptyState(
+          icon: Icons.cloud_off_outlined,
+          title: 'Could not load alert settings',
+          description: error.toString(),
+          action: FilledButton.icon(
+            onPressed: () => ref.invalidate(alertSettingsProvider(userId)),
+            icon: const Icon(Icons.refresh),
+            label: const Text('Retry'),
           ),
         ),
         loading: () => const Center(child: CircularProgressIndicator()),
@@ -137,77 +142,155 @@ class _AlertSettingsFormState extends ConsumerState<_AlertSettingsForm> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return ListView(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
       children: [
-        Text('Destination alert', style: theme.textTheme.titleLarge),
-        Text(
-          'Notify when you are within $_destinationRadiusMeters m of your '
-          'destination.',
+        AppSectionHeading(
+          title: 'Destination proximity',
+          description: 'Set the distance threshold for a destination alert.',
         ),
-        Slider(
-          value: _destinationRadiusMeters.toDouble(),
-          min: 100,
-          max: 2000,
-          divisions: 38,
-          label: '$_destinationRadiusMeters m',
-          onChanged: (value) =>
-              setState(() => _destinationRadiusMeters = value.round()),
+        const SizedBox(height: 12),
+        AppPanel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('Alert distance', style: theme.textTheme.bodyMedium),
+                  Text(
+                    '$_destinationRadiusMeters m',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
+                ],
+              ),
+              Slider(
+                value: _destinationRadiusMeters.toDouble(),
+                min: 100,
+                max: 2000,
+                divisions: 38,
+                label: '$_destinationRadiusMeters m',
+                onChanged: (value) =>
+                    setState(() => _destinationRadiusMeters = value.round()),
+              ),
+            ],
+          ),
         ),
-        const Divider(height: 32),
-        Text('Route deviation', style: theme.textTheme.titleLarge),
-        Text(
-          'Alert when you are more than $_deviationThresholdMeters m from the '
-          'reference route for $_consecutiveReadings consecutive readings.',
+        const SizedBox(height: 24),
+        AppSectionHeading(
+          title: 'Route deviation',
+          description: 'Require consecutive accurate location readings to reduce false alerts.',
         ),
-        Slider(
-          value: _deviationThresholdMeters.toDouble(),
-          min: 50,
-          max: 1000,
-          divisions: 19,
-          label: '$_deviationThresholdMeters m',
-          onChanged: (value) =>
-              setState(() => _deviationThresholdMeters = value.round()),
+        const SizedBox(height: 12),
+        AppPanel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Distance from route',
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                  Text(
+                    '$_deviationThresholdMeters m',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
+                ],
+              ),
+              Slider(
+                value: _deviationThresholdMeters.toDouble(),
+                min: 50,
+                max: 1000,
+                divisions: 19,
+                label: '$_deviationThresholdMeters m',
+                onChanged: (value) =>
+                    setState(() => _deviationThresholdMeters = value.round()),
+              ),
+              const Divider(height: 20),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Consecutive readings',
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                  Text(
+                    '$_consecutiveReadings',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
+                ],
+              ),
+              Slider(
+                value: _consecutiveReadings.toDouble(),
+                min: 1,
+                max: 10,
+                divisions: 9,
+                label: '$_consecutiveReadings',
+                onChanged: (value) =>
+                    setState(() => _consecutiveReadings = value.round()),
+              ),
+            ],
+          ),
         ),
-        Text('Consecutive readings: $_consecutiveReadings'),
-        Slider(
-          value: _consecutiveReadings.toDouble(),
-          min: 1,
-          max: 10,
-          divisions: 9,
-          label: '$_consecutiveReadings',
-          onChanged: (value) =>
-              setState(() => _consecutiveReadings = value.round()),
+        const SizedBox(height: 24),
+        AppSectionHeading(
+          title: 'Notification behavior',
+          description: 'Configure sound and vibration behavior for alerts.',
         ),
-        const Divider(height: 32),
-        Text('Notification behavior', style: theme.textTheme.titleLarge),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Sound'),
-          value: _soundEnabled,
-          onChanged: (value) => setState(() => _soundEnabled = value),
+        const SizedBox(height: 12),
+        AppPanel(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          child: Column(
+            children: [
+              SwitchListTile(
+                title: const Text('Sound'),
+                subtitle: const Text('Play a tone when an alert is triggered'),
+                value: _soundEnabled,
+                onChanged: (value) => setState(() => _soundEnabled = value),
+              ),
+              const Divider(height: 1, indent: 16, endIndent: 16),
+              SwitchListTile(
+                title: const Text('Vibration'),
+                subtitle: const Text('Vibration feedback for commute alerts'),
+                value: _vibrationEnabled,
+                onChanged: (value) => setState(() => _vibrationEnabled = value),
+              ),
+            ],
+          ),
         ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Vibration'),
-          value: _vibrationEnabled,
-          onChanged: (value) => setState(() => _vibrationEnabled = value),
+        const SizedBox(height: 24),
+        AppSectionHeading(
+          title: 'Alert preview',
+          description: 'Test alert sound and vibration on this device.',
         ),
-        const SizedBox(height: 8),
-        Text('Preview alerts', style: theme.textTheme.titleLarge),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          onPressed: _isPreviewing
-              ? null
-              : () => _previewAlert(CommuteAlertType.destinationNearby),
-          icon: const Icon(Icons.notifications_active_outlined),
-          label: const Text('Test destination alert'),
-        ),
-        OutlinedButton.icon(
-          onPressed: _isPreviewing
-              ? null
-              : () => _previewAlert(CommuteAlertType.routeDeviation),
-          icon: const Icon(Icons.alt_route),
-          label: const Text('Test route deviation alert'),
+        const SizedBox(height: 12),
+        AppPanel(
+          child: Column(
+            children: [
+              OutlinedButton.icon(
+                onPressed: _isPreviewing
+                    ? null
+                    : () => _previewAlert(CommuteAlertType.destinationNearby),
+                icon: const Icon(Icons.notifications_none_rounded),
+                label: const Text('Test destination alert'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: _isPreviewing
+                    ? null
+                    : () => _previewAlert(CommuteAlertType.routeDeviation),
+                icon: const Icon(Icons.alt_route),
+                label: const Text('Test route alert'),
+              ),
+            ],
+          ),
         ),
         if (_errorMessage case final message?) ...[
           const SizedBox(height: 8),

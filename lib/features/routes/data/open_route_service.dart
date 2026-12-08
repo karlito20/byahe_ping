@@ -6,13 +6,6 @@ import 'package:latlong2/latlong.dart';
 
 import '../domain/route_plan.dart';
 
-class PlaceSearchResult {
-  const PlaceSearchResult({required this.label, required this.location});
-
-  final String label;
-  final LatLng location;
-}
-
 class OpenRouteServiceException implements Exception {
   const OpenRouteServiceException(this.message);
 
@@ -29,8 +22,7 @@ class OpenRouteService {
 
   static const _directionsUri =
       'https://api.heigit.org/openrouteservice/v2/directions/driving-car/geojson';
-  static const _geocodeUri =
-      'https://api.heigit.org/openrouteservice/geocode/search';
+  static const _maxViaPoints = 5;
 
   final http.Client _client;
   final String _apiKey;
@@ -38,12 +30,31 @@ class OpenRouteService {
   Future<RoutePlan> getDrivingRoute({
     required LatLng origin,
     required LatLng destination,
+    List<LatLng> viaPoints = const [],
   }) async {
+    if (viaPoints.length > _maxViaPoints) {
+      throw const OpenRouteServiceException(
+        'A maximum of five road preferences is supported.',
+      );
+    }
     if (_apiKey.isEmpty) {
       throw const OpenRouteServiceException(
         'OpenRouteService key is missing. Add ORS_API_KEY to config/local.json '
         'and run with --dart-define-from-file=config/local.json.',
       );
+    }
+
+    final requestBody = <String, Object?>{
+      'coordinates': [origin, ...viaPoints, destination]
+          .map((point) => [point.longitude, point.latitude])
+          .toList(growable: false),
+    };
+    if (viaPoints.isNotEmpty) {
+      requestBody['radiuses'] = [
+        null,
+        ...List<double>.filled(viaPoints.length, 35),
+        null,
+      ];
     }
 
     late final http.Response response;
@@ -55,35 +66,30 @@ class OpenRouteService {
               'Authorization': _apiKey,
               'Content-Type': 'application/json',
             },
-            body: jsonEncode({
-              'coordinates': [
-                [origin.longitude, origin.latitude],
-                [destination.longitude, destination.latitude],
-              ],
-            }),
+            body: jsonEncode(requestBody),
           )
           .timeout(const Duration(seconds: 20));
     } on TimeoutException {
       throw const OpenRouteServiceException(
-        'The routing request timed out. Try again.',
+        'The routing request timed out. Retry the request.',
       );
     } on http.ClientException {
       throw const OpenRouteServiceException(
-        'Could not connect to OpenRouteService. Check your internet connection.',
+        'Unable to connect to OpenRouteService. Verify network connectivity.',
       );
     }
 
     if (response.statusCode != 200) {
       final message = switch (response.statusCode) {
         401 || 403 => 'OpenRouteService rejected the API key.',
-        429 => 'OpenRouteService rate limit reached. Try again later.',
+        429 => 'OpenRouteService rate limit reached. Retry later.',
         _ => 'OpenRouteService returned HTTP ${response.statusCode}.',
       };
       throw OpenRouteServiceException(message);
     }
 
     try {
-      return _parseRoute(response.body, origin, destination);
+      return _parseRoute(response.body, origin, destination, viaPoints);
     } on FormatException {
       throw const OpenRouteServiceException(
         'OpenRouteService returned an invalid route response.',
@@ -91,99 +97,12 @@ class OpenRouteService {
     }
   }
 
-  Future<List<PlaceSearchResult>> searchPlaces(String query) async {
-    if (_apiKey.isEmpty) {
-      throw const OpenRouteServiceException(
-        'OpenRouteService key is missing. Add ORS_API_KEY to config/local.json '
-        'and run with --dart-define-from-file=config/local.json.',
-      );
-    }
-
-    final trimmedQuery = query.trim();
-    if (trimmedQuery.length < 3) {
-      throw const OpenRouteServiceException(
-        'Enter at least three characters to search.',
-      );
-    }
-
-    late final http.Response response;
-    try {
-      response = await _client
-          .get(
-            Uri.parse(_geocodeUri).replace(
-              queryParameters: {
-                'text': trimmedQuery,
-                'size': '6',
-                'boundary.country': 'PH',
-              },
-            ),
-            headers: {'Authorization': _apiKey},
-          )
-          .timeout(const Duration(seconds: 15));
-    } on TimeoutException {
-      throw const OpenRouteServiceException(
-        'Place search timed out. Try again.',
-      );
-    } on http.ClientException {
-      throw const OpenRouteServiceException(
-        'Could not connect to place search. Check your internet connection.',
-      );
-    }
-
-    if (response.statusCode != 200) {
-      final message = switch (response.statusCode) {
-        401 || 403 => 'OpenRouteService rejected the API key.',
-        429 => 'OpenRouteService rate limit reached. Try again later.',
-        _ => 'Place search returned HTTP ${response.statusCode}.',
-      };
-      throw OpenRouteServiceException(message);
-    }
-
-    try {
-      return _parsePlaces(response.body);
-    } on FormatException {
-      throw const OpenRouteServiceException(
-        'Place search returned an invalid response.',
-      );
-    }
-  }
-
-  List<PlaceSearchResult> _parsePlaces(String body) {
-    final decoded = jsonDecode(body);
-    if (decoded is! Map<String, dynamic> || decoded['features'] is! List) {
-      throw const FormatException('Expected GeoJSON features.');
-    }
-
-    return (decoded['features'] as List)
-        .whereType<Map<String, dynamic>>()
-        .map((feature) {
-          final geometry = feature['geometry'];
-          final properties = feature['properties'];
-          if (geometry is! Map<String, dynamic> ||
-              properties is! Map<String, dynamic>) {
-            throw const FormatException('Invalid place feature.');
-          }
-          final coordinates = geometry['coordinates'];
-          final label = properties['label'];
-          if (coordinates is! List ||
-              coordinates.length < 2 ||
-              coordinates[0] is! num ||
-              coordinates[1] is! num ||
-              label is! String) {
-            throw const FormatException('Invalid place result.');
-          }
-          return PlaceSearchResult(
-            label: label,
-            location: LatLng(
-              (coordinates[1] as num).toDouble(),
-              (coordinates[0] as num).toDouble(),
-            ),
-          );
-        })
-        .toList(growable: false);
-  }
-
-  RoutePlan _parseRoute(String body, LatLng origin, LatLng destination) {
+  RoutePlan _parseRoute(
+    String body,
+    LatLng origin,
+    LatLng destination,
+    List<LatLng> viaPoints,
+  ) {
     final decoded = jsonDecode(body);
     if (decoded is! Map<String, dynamic>) {
       throw const FormatException('Expected a GeoJSON object.');
@@ -228,9 +147,8 @@ class OpenRouteService {
     }
 
     final distance = summary['distance'];
-    final duration = summary['duration'];
-    if (distance is! num || duration is! num) {
-      throw const FormatException('Route distance or duration is missing.');
+    if (distance is! num) {
+      throw const FormatException('Route distance is missing.');
     }
 
     return RoutePlan(
@@ -238,7 +156,7 @@ class OpenRouteService {
       destination: destination,
       points: List.unmodifiable(points),
       distanceMeters: distance.toDouble(),
-      durationSeconds: duration.toDouble(),
+      viaPoints: List.unmodifiable(viaPoints),
     );
   }
 }

@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/app_theme.dart';
 import '../../settings/domain/alert_settings.dart';
 import '../domain/route_monitor.dart';
 import '../services/alert_notification_service.dart';
@@ -56,50 +57,30 @@ class CommuteAlertSheet extends StatelessWidget {
     final theme = Theme.of(context);
     final isDestination = alert.type == CommuteAlertType.destinationNearby;
     final title = isDestination ? 'Destination nearby' : 'Route deviation';
+    final accent = isDestination ? AppColors.success : theme.colorScheme.error;
     final message = isDestination
-        ? 'You are ${alert.distanceMeters.round()} m from your destination. '
-              'Get ready to alight.'
-        : 'You are ${alert.distanceMeters.round()} m from your saved reference '
-              'route.';
+        ? 'Distance to destination: ${alert.distanceMeters.round()} m.'
+        : 'Distance from reference route: ${alert.distanceMeters.round()} m.';
 
     return DraggableScrollableSheet(
       initialChildSize: 0.42,
-      minChildSize: 0.28,
+      minChildSize: 0.3,
       maxChildSize: 0.75,
       expand: false,
       builder: (context, scrollController) {
         return Material(
           color: theme.colorScheme.surface,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
           clipBehavior: Clip.antiAlias,
           child: ListView(
             controller: scrollController,
             padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
             children: [
               Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.onSurfaceVariant.withValues(
-                      alpha: 0.4,
-                    ),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 28),
-              CircleAvatar(
-                radius: 32,
-                backgroundColor: isDestination
-                    ? theme.colorScheme.primaryContainer
-                    : theme.colorScheme.errorContainer,
                 child: Icon(
                   isDestination ? Icons.location_on : Icons.alt_route,
                   size: 32,
-                  color: isDestination
-                      ? theme.colorScheme.onPrimaryContainer
-                      : theme.colorScheme.onErrorContainer,
+                  color: accent,
                 ),
               ),
               const SizedBox(height: 18),
@@ -108,12 +89,16 @@ class CommuteAlertSheet extends StatelessWidget {
                 style: theme.textTheme.headlineSmall,
                 textAlign: TextAlign.center,
               ),
-              const SizedBox(height: 8),
-              Text(message, textAlign: TextAlign.center),
+              const SizedBox(height: 6),
+              Text(
+                message,
+                style: theme.textTheme.bodyMedium,
+                textAlign: TextAlign.center,
+              ),
               const SizedBox(height: 24),
               FilledButton(
                 onPressed: () => Navigator.of(context).pop(),
-                child: const Text('Got it'),
+                child: const Text('Close'),
               ),
             ],
           ),

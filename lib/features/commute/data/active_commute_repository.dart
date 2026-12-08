@@ -23,19 +23,15 @@ class ActiveCommuteRepository {
   }) {
     final plan = savedRoute.plan;
     final data = <String, Object>{
-      'routeId': plan.jeepneyRouteId ?? savedRoute.id,
-      'savedRouteId': savedRoute.id,
       'routeName': savedRoute.name,
       'startCoordinates': _coordinateData(plan.origin),
       'destinationCoordinates': _coordinateData(plan.destination),
       'startedAt': Timestamp.fromDate(startedAt),
       'commuteStatus': 'active',
     };
-    if (plan.jeepneyRouteNumber case final routeNumber?) {
-      data['routeNumber'] = routeNumber;
-    }
-    if (plan.jeepneyDirection case final direction?) {
-      data['selectedDirection'] = direction;
+    if (savedRoute.id.isNotEmpty) {
+      data['routeId'] = savedRoute.id;
+      data['savedRouteId'] = savedRoute.id;
     }
     return _activeCommuteFor(userId).set(data);
   }

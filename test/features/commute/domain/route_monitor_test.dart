@@ -5,14 +5,9 @@ import 'package:latlong2/latlong.dart';
 void main() {
   group('RouteMonitor', () {
     const route = [LatLng(14.6, 120.98), LatLng(14.6, 121.0)];
-    const destination = LatLng(14.6, 121.0);
 
     test('alerts once when remaining route distance enters the radius', () {
-      final monitor = RouteMonitor(
-        route: route,
-        destination: destination,
-        destinationRadiusMeters: 500,
-      );
+      final monitor = RouteMonitor(route: route, destinationRadiusMeters: 500);
 
       final first = monitor.update(const LatLng(14.6, 120.996));
       final second = monitor.update(const LatLng(14.6, 120.997));
@@ -32,15 +27,10 @@ void main() {
           LatLng(0.02, 0),
           LatLng(0, 0),
         ];
-        final monitor = RouteMonitor(
-          route: loop,
-          destination: const LatLng(0, 0),
-          destinationRadiusMeters: 100,
-        );
+        final monitor = RouteMonitor(route: loop, destinationRadiusMeters: 100);
 
         final update = monitor.update(const LatLng(0.00005, 0.00005));
 
-        expect(update.distanceToDestinationMeters, lessThan(10));
         expect(update.distanceRemainingMeters, greaterThan(1000));
         expect(update.alerts, isEmpty);
       },
@@ -49,7 +39,6 @@ void main() {
     test('requires consecutive accurate readings before deviation alert', () {
       final monitor = RouteMonitor(
         route: route,
-        destination: destination,
         destinationRadiusMeters: 100,
         deviationThresholdMeters: 150,
         consecutiveDeviationReadings: 3,
@@ -62,13 +51,11 @@ void main() {
 
       expect(third.alerts, hasLength(1));
       expect(third.alerts.single.type, CommuteAlertType.routeDeviation);
-      expect(third.distanceToRouteMeters, greaterThan(150));
     });
 
     test('accounts for GPS accuracy and ignores inaccurate readings', () {
       final monitor = RouteMonitor(
         route: route,
-        destination: destination,
         deviationThresholdMeters: 150,
         consecutiveDeviationReadings: 2,
       );
@@ -95,7 +82,6 @@ void main() {
     test('re-arms deviation only after several valid on-route readings', () {
       final monitor = RouteMonitor(
         route: route,
-        destination: destination,
         destinationRadiusMeters: 100,
         deviationThresholdMeters: 150,
         consecutiveDeviationReadings: 1,
@@ -114,11 +100,7 @@ void main() {
     });
 
     test('does not move progress backward due to GPS fluctuation', () {
-      final monitor = RouteMonitor(
-        route: route,
-        destination: destination,
-        destinationRadiusMeters: 100,
-      );
+      final monitor = RouteMonitor(route: route, destinationRadiusMeters: 100);
 
       final advanced = monitor.update(const LatLng(14.6, 120.99));
       final fluctuated = monitor.update(const LatLng(14.6, 120.985));
@@ -129,12 +111,9 @@ void main() {
       );
     });
 
-    test('calculates remaining route distance and estimated time', () {
+    test('calculates remaining distance along the route', () {
       final monitor = RouteMonitor(
         route: route,
-        destination: destination,
-        routeDistanceMeters: 2000,
-        routeDurationSeconds: 1200,
         destinationRadiusMeters: 100,
         deviationThresholdMeters: 150,
         consecutiveDeviationReadings: 3,
@@ -143,7 +122,6 @@ void main() {
       final update = monitor.update(const LatLng(14.6, 120.99));
 
       expect(update.distanceRemainingMeters, closeTo(1078, 80));
-      expect(update.estimatedSecondsRemaining, closeTo(647, 50));
     });
   });
 }

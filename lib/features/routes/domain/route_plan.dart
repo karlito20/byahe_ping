@@ -6,33 +6,14 @@ class RoutePlan {
     required this.destination,
     required this.points,
     required this.distanceMeters,
-    required this.durationSeconds,
-    this.jeepneyRouteId,
-    this.jeepneyRouteNumber,
-    this.jeepneyRouteName,
-    this.jeepneyDirection,
-  }) : assert(
-         jeepneyRouteId == null ||
-             (jeepneyRouteNumber != null &&
-                 jeepneyRouteName != null &&
-                 jeepneyDirection != null),
-       ),
-       assert(
-         jeepneyRouteId != null ||
-             (jeepneyRouteNumber == null &&
-                 jeepneyRouteName == null &&
-                 jeepneyDirection == null),
-       );
+    this.viaPoints = const [],
+  });
 
   final LatLng origin;
   final LatLng destination;
   final List<LatLng> points;
   final double distanceMeters;
-  final double durationSeconds;
-  final String? jeepneyRouteId;
-  final String? jeepneyRouteNumber;
-  final String? jeepneyRouteName;
-  final String? jeepneyDirection;
+  final List<LatLng> viaPoints;
 }
 
 class SavedRoute {

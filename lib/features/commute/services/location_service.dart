@@ -21,7 +21,7 @@ class LocationService {
   Future<void> ensureForegroundLocationAccess() async {
     if (!await Geolocator.isLocationServiceEnabled()) {
       throw const LocationAccessException(
-        'Turn on device location to use your current position.',
+        'Device location services must be enabled to retrieve the current position.',
         openLocationSettings: true,
       );
     }
@@ -32,12 +32,12 @@ class LocationService {
     }
     if (permission == LocationPermission.denied) {
       throw const LocationAccessException(
-        'Location permission is needed to use your current position.',
+        'Location permission is required to retrieve the current position.',
       );
     }
     if (permission == LocationPermission.deniedForever) {
       throw const LocationAccessException(
-        'Allow location access in app settings to use your current position.',
+        'Location access is required in app settings.',
         openAppSettings: true,
       );
     }

@@ -8,6 +8,9 @@ import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/app_theme.dart';
+import '../../../app/app_widgets.dart';
+import '../data/commute_history_repository.dart';
 import '../../routes/domain/route_plan.dart';
 import '../../settings/domain/alert_settings.dart';
 import '../../settings/providers/alert_settings_providers.dart';
@@ -44,9 +47,19 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
   bool _isStarting = false;
   bool _isEnding = false;
   bool _followUser = true;
+  bool _mapReady = false;
   DateTime? _startedAt;
   int _alertCount = 0;
+  final List<CommuteAlertRecord> _alertEvents = [];
   AlertSettings? _alertSettings;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_startMonitoring());
+    });
+  }
 
   bool get _hasActiveSession =>
       _status == _CommuteStatus.running || _status == _CommuteStatus.paused;
@@ -68,9 +81,6 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
 
       _monitor ??= RouteMonitor(
         route: widget.route.plan.points,
-        destination: widget.route.plan.destination,
-        routeDistanceMeters: widget.route.plan.distanceMeters,
-        routeDurationSeconds: widget.route.plan.durationSeconds,
         destinationRadiusMeters: userSettings.destinationRadiusMeters
             .toDouble(),
         deviationThresholdMeters: userSettings.deviationThresholdMeters
@@ -86,6 +96,7 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
         horizontalAccuracyMeters: initialPosition.accuracy,
       );
       _monitorUpdate = initialUpdate;
+      _recordAlertEvents(initialUpdate, initialPosition);
       _alertCount += initialUpdate.alerts.length;
       final startedAt = _startedAt ?? DateTime.now();
       if (_startedAt == null) {
@@ -169,16 +180,30 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
       point,
       horizontalAccuracyMeters: position.accuracy,
     );
+    _recordAlertEvents(update, position);
     setState(() {
       _position = position;
       _monitorUpdate = update;
       _alertCount += update.alerts.length;
     });
-    if (_followUser) {
+    if (_followUser && _mapReady) {
       _mapController.move(point, 16);
     }
     for (final alert in update.alerts) {
       unawaited(_sendAlert(alert));
+    }
+  }
+
+  void _recordAlertEvents(RouteMonitorUpdate update, Position position) {
+    for (final alert in update.alerts) {
+      _alertEvents.add(
+        CommuteAlertRecord(
+          type: alert.type,
+          distanceMeters: alert.distanceMeters,
+          position: LatLng(position.latitude, position.longitude),
+          occurredAt: DateTime.now(),
+        ),
+      );
     }
   }
 
@@ -264,13 +289,14 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
             .read(commuteHistoryRepositoryProvider)
             .saveCompletedCommute(
               userId: widget.userId,
-              savedRouteId: widget.route.id,
+              savedRouteId: widget.route.id.isEmpty ? null : widget.route.id,
               routeName: widget.route.name,
               route: widget.route.plan,
               startedAt: startedAt,
               durationSeconds: DateTime.now().difference(startedAt).inSeconds,
               alertCount: _alertCount,
               distanceMeters: widget.route.plan.distanceMeters,
+              alertEvents: List.unmodifiable(_alertEvents),
             );
       } on FirebaseException catch (error) {
         if (mounted) {
@@ -308,27 +334,7 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
     }
   }
 
-  Future<void> _confirmEndAndExit() async {
-    final shouldEnd = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Commute monitoring is active'),
-        content: const Text(
-          'End this commute before leaving the monitoring screen?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Stay here'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('End commute'),
-          ),
-        ],
-      ),
-    );
-    if (shouldEnd != true || !mounted) return;
+  Future<void> _endAndExit() async {
     await _endMonitoring();
     if (mounted) Navigator.of(context).pop();
   }
@@ -347,188 +353,243 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
     final currentPoint = _position == null
         ? null
         : LatLng(_position!.latitude, _position!.longitude);
+    final statusColor = switch (_status) {
+      _CommuteStatus.running => AppColors.success,
+      _CommuteStatus.paused => theme.colorScheme.primary,
+      _CommuteStatus.ended => theme.colorScheme.onSurfaceVariant,
+      _CommuteStatus.idle => theme.colorScheme.primary,
+    };
 
     return PopScope(
-      canPop: !_hasActiveSession,
+      canPop: !_hasActiveSession && !_isStarting,
       onPopInvokedWithResult: (didPop, result) {
-        if (!didPop && _hasActiveSession) unawaited(_confirmEndAndExit());
+        if (!didPop && _hasActiveSession) unawaited(_endAndExit());
       },
       child: Scaffold(
-        appBar: AppBar(title: Text(widget.route.name)),
+        appBar: AppBar(
+          title: Text(
+            widget.route.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
         body: SafeArea(
           child: Column(
             children: [
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      _statusLabel,
-                      style: theme.textTheme.titleMedium,
-                      textAlign: TextAlign.center,
-                    ),
-                    if (_monitorUpdate case final update?) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        widget.route.plan.jeepneyRouteId == null
-                            ? '${_formatDistance(update.distanceRemainingMeters)} '
-                                  'remaining · ETA ${_formatEta(update.estimatedSecondsRemaining)}'
-                            : '${_formatDistance(update.distanceRemainingMeters)} '
-                                  'remaining along selected jeepney route',
-                        textAlign: TextAlign.center,
-                      ),
-                      if (widget.route.plan.jeepneyRouteId == null)
-                        Text(
-                          'Arrival around ${_estimatedArrival(update.estimatedSecondsRemaining)}',
-                          textAlign: TextAlign.center,
-                        ),
-                      Text(
-                        '${update.distanceToRouteMeters.round()} m from route'
-                        '${_position != null && _position!.accuracy > 100 ? ' · GPS accuracy is too low for alerts' : ''}',
-                        textAlign: TextAlign.center,
-                      ),
-                    ] else if (_status == _CommuteStatus.running) ...[
-                      const SizedBox(height: 8),
-                      const Text(
-                        'Waiting for an accurate GPS reading…',
-                        textAlign: TextAlign.center,
-                      ),
-                    ],
-                    if (_lastAlertMessage case final message?) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        message,
-                        style: TextStyle(color: theme.colorScheme.primary),
-                        textAlign: TextAlign.center,
-                      ),
-                    ],
-                    if (_errorMessage case final message?) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        message,
-                        style: TextStyle(color: theme.colorScheme.error),
-                        textAlign: TextAlign.center,
-                      ),
-                    ],
-                    if (_showLocationSettingsButton ||
-                        _showAppSettingsButton) ...[
-                      const SizedBox(height: 8),
-                      OutlinedButton(
-                        onPressed: () => _openRequiredSettings(
-                          locationServices: _showLocationSettingsButton,
-                        ),
-                        child: Text(
-                          _showLocationSettingsButton
-                              ? 'Open location settings'
-                              : 'Open app settings',
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
               Expanded(
                 child: Stack(
                   children: [
-                    FlutterMap(
-                      mapController: _mapController,
-                      options: MapOptions(
-                        initialCenter: route.origin,
-                        initialZoom: 14,
-                        onMapReady: () {
-                          final position = _position;
-                          if (position != null) {
-                            _mapController.move(
-                              LatLng(position.latitude, position.longitude),
-                              16,
-                            );
-                          }
-                        },
-                        onPositionChanged: (_, hasGesture) {
-                          if (hasGesture) _followUser = false;
-                        },
-                      ),
-                      children: [
-                        TileLayer(
-                          urlTemplate:
-                              'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                          userAgentPackageName: 'com.karlito20.byahe_ping',
+                    Positioned.fill(
+                      child: FlutterMap(
+                        mapController: _mapController,
+                        options: MapOptions(
+                          initialCenter: route.origin,
+                          initialZoom: 14,
+                          onMapReady: () {
+                            _mapReady = true;
+                            final position = _position;
+                            if (position != null) {
+                              _mapController.move(
+                                LatLng(position.latitude, position.longitude),
+                                16,
+                              );
+                            } else {
+                              _mapController.fitCamera(
+                                CameraFit.bounds(
+                                  bounds: LatLngBounds.fromPoints(route.points),
+                                  padding: const EdgeInsets.all(44),
+                                ),
+                              );
+                            }
+                          },
+                          onPositionChanged: (_, hasGesture) {
+                            if (hasGesture) _followUser = false;
+                          },
                         ),
-                        PolylineLayer(
-                          polylines: [
-                            Polyline(
-                              points: route.points,
-                              strokeWidth: 5,
-                              color: theme.colorScheme.primary,
-                            ),
-                          ],
-                        ),
-                        MarkerLayer(
-                          markers: [
-                            Marker(
-                              point: route.destination,
-                              width: 40,
-                              height: 40,
-                              child: Icon(
-                                Icons.location_on,
-                                color: theme.colorScheme.error,
-                                size: 36,
+                        children: [
+                          TileLayer(
+                            urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                            userAgentPackageName: 'com.karlito20.byahe_ping',
+                          ),
+                          PolylineLayer(
+                            polylines: [
+                              Polyline(
+                                points: route.points,
+                                strokeWidth: 5,
+                                color: theme.colorScheme.primary,
                               ),
-                            ),
-                            if (currentPoint case final point?)
+                            ],
+                          ),
+                          MarkerLayer(
+                            markers: [
                               Marker(
-                                point: point,
-                                width: 52,
-                                height: 52,
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: theme.colorScheme.primaryContainer,
-                                    border: Border.all(
-                                      color: theme.colorScheme.surface,
-                                      width: 3,
-                                    ),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Colors.black.withValues(
-                                          alpha: 0.25,
+                                point: route.origin,
+                                width: 36,
+                                height: 36,
+                                child: Icon(
+                                  Icons.trip_origin,
+                                  color: theme.colorScheme.primary,
+                                  size: 28,
+                                ),
+                              ),
+                              Marker(
+                                point: route.destination,
+                                width: 40,
+                                height: 40,
+                                child: Icon(
+                                  Icons.location_on,
+                                  color: theme.colorScheme.error,
+                                  size: 36,
+                                ),
+                              ),
+                              if (currentPoint case final point?)
+                                Marker(
+                                  point: point,
+                                  width: 56,
+                                  height: 56,
+                                  child: SizedBox.square(
+                                    dimension: 56,
+                                    child: Stack(
+                                      alignment: Alignment.center,
+                                      children: [
+                                        Container(
+                                          width: 52,
+                                          height: 52,
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            color: theme.colorScheme.primary
+                                                .withValues(alpha: 0.16),
+                                            border: Border.all(
+                                              color: theme.colorScheme.surface,
+                                              width: 2,
+                                            ),
+                                          ),
                                         ),
-                                        blurRadius: 8,
-                                      ),
-                                    ],
-                                  ),
-                                  child: Transform.rotate(
-                                    angle:
-                                        (_position?.heading ?? 0) *
-                                        3.141592653589793 /
-                                        180,
-                                    child: Icon(
-                                      Icons.navigation,
-                                      color: theme.colorScheme.primary,
-                                      size: 28,
+                                        Transform.rotate(
+                                          angle:
+                                              (_position?.heading ?? 0) *
+                                              3.141592653589793 /
+                                              180,
+                                          child: Icon(
+                                            Icons.navigation_rounded,
+                                            color: theme.colorScheme.primary,
+                                            size: 32,
+                                          ),
+                                        ),
+                                        Container(
+                                          width: 12,
+                                          height: 12,
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            color: theme.colorScheme.primary,
+                                            border: Border.all(
+                                              color: theme.colorScheme.surface,
+                                              width: 2,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ),
+                            ],
+                          ),
+                          const RichAttributionWidget(
+                            attributions: [
+                              TextSourceAttribution(
+                                '© OpenStreetMap contributors — '
+                                'openstreetmap.org/copyright',
                               ),
-                          ],
-                        ),
-                        const RichAttributionWidget(
-                          attributions: [
-                            TextSourceAttribution(
-                              '© OpenStreetMap contributors — '
-                              'openstreetmap.org/copyright',
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    Positioned(
+                      top: 14,
+                      left: 16,
+                      right: 16,
+                      child: AppPanel(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                AppStatusBadge(
+                                  label: _isStarting
+                                      ? 'Starting'
+                                      : _statusLabel,
+                                  color: statusColor,
+                                ),
+                                const Spacer(),
+                                if (_status == _CommuteStatus.running)
+                                  Icon(
+                                    Icons.gps_fixed,
+                                    size: 18,
+                                    color: AppColors.success,
+                                  ),
+                              ],
                             ),
+                            const SizedBox(height: 12),
+                            Text(
+                              _monitorUpdate == null
+                                  ? 'Remaining distance'
+                                  : _formatDistance(
+                                      _monitorUpdate!.distanceRemainingMeters,
+                                    ),
+                              style: theme.textTheme.headlineLarge?.copyWith(
+                                color: theme.colorScheme.primary,
+                              ),
+                            ),
+                            Text(
+                              _monitorUpdate == null
+                                  ? 'Waiting for GPS location data'
+                                  : 'to destination',
+                              style: theme.textTheme.bodySmall,
+                            ),
+                            if (_lastAlertMessage case final message?) ...[
+                              const SizedBox(height: 10),
+                              Text(
+                                message,
+                                style: theme.textTheme.labelLarge?.copyWith(
+                                  color: theme.colorScheme.primary,
+                                ),
+                              ),
+                            ],
+                            if (_errorMessage case final message?) ...[
+                              const SizedBox(height: 10),
+                              Text(
+                                message,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: theme.colorScheme.error,
+                                ),
+                              ),
+                            ],
+                            if (_showLocationSettingsButton ||
+                                _showAppSettingsButton) ...[
+                              const SizedBox(height: 10),
+                              OutlinedButton(
+                                onPressed: () => _openRequiredSettings(
+                                  locationServices: _showLocationSettingsButton,
+                                ),
+                                child: Text(
+                                  _showLocationSettingsButton
+                                      ? 'Open location settings'
+                                      : 'Open app settings',
+                                ),
+                              ),
+                            ],
                           ],
                         ),
-                      ],
+                      ),
                     ),
                     Positioned(
                       right: 16,
-                      bottom: 16,
+                      bottom: 14,
                       child: FloatingActionButton.small(
                         heroTag: 'commute_recenter',
-                        tooltip: 'Recenter on my location',
+                        tooltip: 'Recenter map on current location',
                         onPressed: () {
                           final position = _position;
                           if (position == null) return;
@@ -545,7 +606,7 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
                 child: _buildControls(),
               ),
             ],
@@ -556,7 +617,7 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
   }
 
   String get _statusLabel => switch (_status) {
-    _CommuteStatus.idle => 'Ready to start commute monitoring',
+    _CommuteStatus.idle => 'Monitoring ready',
     _CommuteStatus.running => 'Commute monitoring active',
     _CommuteStatus.paused => 'Commute monitoring paused',
     _CommuteStatus.ended => 'Commute ended',
@@ -567,23 +628,8 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
     return '${meters.round()} m';
   }
 
-  String _formatEta(double seconds) {
-    final minutes = (seconds / 60).ceil();
-    if (minutes >= 60) {
-      return '${minutes ~/ 60} h ${minutes % 60} min';
-    }
-    return '$minutes min';
-  }
-
-  String _estimatedArrival(double seconds) {
-    final arrival = DateTime.now().add(Duration(seconds: seconds.round()));
-    final hour = arrival.hour % 12 == 0 ? 12 : arrival.hour % 12;
-    final minute = arrival.minute.toString().padLeft(2, '0');
-    final suffix = arrival.hour >= 12 ? 'PM' : 'AM';
-    return '$hour:$minute $suffix';
-  }
-
   Widget _buildControls() {
+    final theme = Theme.of(context);
     return switch (_status) {
       _CommuteStatus.idle => FilledButton.icon(
         onPressed: _isStarting ? null : _startMonitoring,
@@ -593,7 +639,7 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
             : const Icon(Icons.play_arrow),
-        label: Text(_isStarting ? 'Starting…' : 'Start commute'),
+        label: Text(_isStarting ? 'Starting monitoring…' : 'Retry monitoring'),
       ),
       _CommuteStatus.running => Row(
         children: [
@@ -607,6 +653,10 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
           const SizedBox(width: 8),
           Expanded(
             child: FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: theme.colorScheme.error,
+                foregroundColor: theme.colorScheme.onError,
+              ),
               onPressed: _isEnding ? null : _endMonitoring,
               icon: const Icon(Icons.stop),
               label: const Text('End commute'),
@@ -626,6 +676,10 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
           const SizedBox(width: 8),
           Expanded(
             child: FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: theme.colorScheme.error,
+                foregroundColor: theme.colorScheme.onError,
+              ),
               onPressed: _isEnding ? null : _endMonitoring,
               icon: const Icon(Icons.stop),
               label: const Text('End commute'),
@@ -635,7 +689,7 @@ class _CommuteScreenState extends ConsumerState<CommuteScreen> {
       ),
       _CommuteStatus.ended => FilledButton(
         onPressed: () => Navigator.of(context).pop(),
-        child: const Text('Back to saved routes'),
+        child: const Text('Done'),
       ),
     };
   }

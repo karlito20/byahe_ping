@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/app_widgets.dart';
 import '../../auth/presentation/auth_error_message.dart';
 import '../../auth/providers/auth_providers.dart';
 import '../../premium/presentation/premium_screen.dart';
+import '../../settings/providers/appearance_settings_providers.dart';
 import '../providers/account_providers.dart';
 
 class AccountSettingsScreen extends ConsumerWidget {
@@ -23,10 +27,15 @@ class AccountSettingsScreen extends ConsumerWidget {
           user: user,
           displayName: displayName ?? _emailName(user.email),
         ),
-        error: (error, stackTrace) => Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text('Could not load account settings: $error'),
+        error: (error, stackTrace) => AppEmptyState(
+          icon: Icons.cloud_off_outlined,
+          title: 'Could not load account settings',
+          description: error.toString(),
+          action: FilledButton.icon(
+            onPressed: () =>
+                ref.invalidate(accountDisplayNameProvider(user.uid)),
+            icon: const Icon(Icons.refresh),
+            label: const Text('Retry'),
           ),
         ),
         loading: () => const Center(child: CircularProgressIndicator()),
@@ -60,6 +69,7 @@ class _AccountSettingsFormState extends ConsumerState<_AccountSettingsForm> {
   bool _isSaving = false;
   bool _isSendingReset = false;
   bool _isSigningOut = false;
+  bool _isSavingTheme = false;
   String? _errorMessage;
 
   @override
@@ -141,46 +151,152 @@ class _AccountSettingsFormState extends ConsumerState<_AccountSettingsForm> {
     }
   }
 
+  Future<void> _saveThemeMode(ThemeMode themeMode) async {
+    setState(() {
+      _isSavingTheme = true;
+      _errorMessage = null;
+    });
+    try {
+      await ref
+          .read(appearanceSettingsRepositoryProvider)
+          .saveThemeMode(widget.user.uid, themeMode);
+    } on FirebaseException catch (error) {
+      if (mounted) {
+        setState(
+          () => _errorMessage =
+              error.message ?? 'Appearance settings could not be saved.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSavingTheme = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final appearanceSettings = ref.watch(
+      appearanceThemeModeProvider(widget.user.uid),
+    );
+    final themeMode = appearanceSettings.asData?.value ?? ThemeMode.system;
     return ListView(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
       children: [
-        CircleAvatar(
-          radius: 36,
-          child: Text(
-            _nameController.text.trim().isEmpty
-                ? '?'
-                : _nameController.text.trim().substring(0, 1).toUpperCase(),
-            style: theme.textTheme.headlineSmall,
-          ),
-        ),
-        const SizedBox(height: 16),
-        Text(
-          widget.user.email ?? 'Email unavailable',
-          textAlign: TextAlign.center,
+        Row(
+          children: [
+            SizedBox(
+              width: 56,
+              height: 56,
+              child: Center(
+                child: _nameController.text.trim().isEmpty
+                    ? Icon(
+                        Icons.person_outline_rounded,
+                        color: theme.colorScheme.primary,
+                        size: 28,
+                      )
+                    : Text(
+                        _nameController.text
+                            .trim()
+                            .substring(0, 1)
+                            .toUpperCase(),
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          color: theme.colorScheme.primary,
+                        ),
+                      ),
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _nameController.text.trim().isEmpty
+                        ? 'Account'
+                        : _nameController.text.trim(),
+                    style: theme.textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    widget.user.email ?? 'Email unavailable',
+                    style: theme.textTheme.bodyMedium,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 28),
-        TextField(
-          controller: _nameController,
-          maxLength: 100,
-          textCapitalization: TextCapitalization.words,
-          decoration: const InputDecoration(
-            labelText: 'Display name',
-            border: OutlineInputBorder(),
-          ),
-          onChanged: (_) => setState(() {}),
+        const AppSectionHeading(
+          title: 'Profile',
+          description: 'Account display name.',
         ),
-        const SizedBox(height: 8),
-        FilledButton(
-          onPressed: _isSaving ? null : _saveName,
-          child: _isSaving
-              ? const SizedBox.square(
-                  dimension: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Text('Save account settings'),
+        const SizedBox(height: 12),
+        AppPanel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: _nameController,
+                maxLength: 100,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(
+                  labelText: 'Display name',
+                  prefixIcon: Icon(Icons.person_outline),
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
+              const SizedBox(height: 8),
+              FilledButton(
+                onPressed: _isSaving ? null : _saveName,
+                child: _isSaving
+                    ? const SizedBox.square(
+                        dimension: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('Save name'),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 24),
+        const AppSectionHeading(
+          title: 'Appearance',
+          description: 'Select the application color theme.',
+        ),
+        const SizedBox(height: 12),
+        AppPanel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SegmentedButton<ThemeMode>(
+                segments: const [
+                  ButtonSegment(value: ThemeMode.system, label: Text('System')),
+                  ButtonSegment(value: ThemeMode.light, label: Text('Light')),
+                  ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
+                ],
+                selected: {themeMode},
+                onSelectionChanged: _isSavingTheme
+                    ? null
+                    : (selection) =>
+                          unawaited(_saveThemeMode(selection.single)),
+              ),
+              if (_isSavingTheme) ...[
+                const SizedBox(height: 12),
+                const LinearProgressIndicator(),
+              ],
+              if (appearanceSettings.hasError) ...[
+                const SizedBox(height: 12),
+                Text(
+                  'Appearance settings could not be loaded: '
+                  '${appearanceSettings.error}',
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+              ],
+            ],
+          ),
         ),
         const SizedBox(height: 12),
         OutlinedButton.icon(
@@ -190,11 +306,16 @@ class _AccountSettingsFormState extends ConsumerState<_AccountSettingsForm> {
             _isSendingReset ? 'Sending…' : 'Send password reset email',
           ),
         ),
-        Card(
+        const SizedBox(height: 12),
+        AppPanel(
+          padding: EdgeInsets.zero,
           child: ListTile(
-            leading: const Icon(Icons.workspace_premium_outlined),
+            leading: Icon(
+              Icons.workspace_premium_outlined,
+              color: theme.colorScheme.primary,
+            ),
             title: const Text('Premium'),
-            subtitle: const Text('View planned premium features'),
+            subtitle: const Text('Planned premium features'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute<void>(builder: (_) => const PremiumScreen()),
@@ -203,12 +324,18 @@ class _AccountSettingsFormState extends ConsumerState<_AccountSettingsForm> {
         ),
         if (_errorMessage case final message?) ...[
           const SizedBox(height: 12),
-          Text(message, style: TextStyle(color: theme.colorScheme.error)),
+          AppPanel(
+            child: Text(
+              message,
+              style: TextStyle(color: theme.colorScheme.error),
+            ),
+          ),
         ],
         const SizedBox(height: 20),
-        OutlinedButton.icon(
+        TextButton.icon(
+          style: TextButton.styleFrom(foregroundColor: theme.colorScheme.error),
           onPressed: _isSigningOut ? null : _signOut,
-          icon: const Icon(Icons.logout),
+          icon: const Icon(Icons.logout_rounded),
           label: Text(_isSigningOut ? 'Signing out…' : 'Sign out'),
         ),
       ],

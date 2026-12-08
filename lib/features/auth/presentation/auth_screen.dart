@@ -2,6 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/app_widgets.dart';
 import '../providers/auth_providers.dart';
 import 'auth_error_message.dart';
 
@@ -55,7 +56,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       messenger.showSnackBar(
         SnackBar(
           content: Text(
-            'Your account was created, but its profile could not be saved. '
+            'Account creation succeeded, but the profile could not be saved. '
             '${authErrorMessage(error)}',
           ),
         ),
@@ -71,7 +72,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     final email = _emailController.text.trim();
     if (!email.contains('@')) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter your email address first.')),
+        const SnackBar(content: Text('A valid email address is required.')),
       );
       return;
     }
@@ -92,7 +93,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final title = _isRegistering ? 'Create your account' : 'Welcome back';
+    final title = _isRegistering ? 'Create account' : 'Sign in to Byahe Ping';
     return Scaffold(
       body: SafeArea(
         child: Center(
@@ -100,112 +101,147 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
             padding: const EdgeInsets.all(24),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
-              child: Form(
-                key: _formKey,
+              child: SizedBox(
+                width: double.infinity,
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
+                    Icon(
+                      Icons.route_rounded,
+                      color: Theme.of(context).colorScheme.primary,
+                      size: 36,
+                    ),
+                    const SizedBox(height: 18),
                     Text(
                       'Byahe Ping',
                       style: Theme.of(context).textTheme.headlineMedium,
-                      textAlign: TextAlign.center,
                     ),
-                    const SizedBox(height: 8),
-                    Text(title, textAlign: TextAlign.center),
-                    const SizedBox(height: 32),
-                    if (_isRegistering) ...[
-                      TextFormField(
-                        controller: _displayNameController,
-                        textCapitalization: TextCapitalization.words,
-                        textInputAction: TextInputAction.next,
-                        decoration: const InputDecoration(
-                          labelText: 'Name',
-                          border: OutlineInputBorder(),
-                        ),
-                        validator: (value) {
-                          final name = value?.trim() ?? '';
-                          if (name.isEmpty) return 'Enter your name.';
-                          if (name.length > 100) {
-                            return 'Name must be 100 characters or fewer.';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 16),
-                    ],
-                    TextFormField(
-                      controller: _emailController,
-                      keyboardType: TextInputType.emailAddress,
-                      textInputAction: TextInputAction.next,
-                      autofillHints: const [AutofillHints.email],
-                      decoration: const InputDecoration(
-                        labelText: 'Email',
-                        border: OutlineInputBorder(),
-                      ),
-                      validator: (value) {
-                        final email = value?.trim() ?? '';
-                        if (email.isEmpty || !email.contains('@')) {
-                          return 'Enter a valid email address.';
-                        }
-                        return null;
-                      },
+                    const SizedBox(height: 6),
+                    Text(
+                      'Location-based commute monitoring.',
+                      style: Theme.of(context).textTheme.bodyMedium,
                     ),
-                    const SizedBox(height: 16),
-                    TextFormField(
-                      controller: _passwordController,
-                      obscureText: true,
-                      textInputAction: TextInputAction.done,
-                      autofillHints: [
-                        _isRegistering
-                            ? AutofillHints.newPassword
-                            : AutofillHints.password,
-                      ],
-                      onFieldSubmitted: (_) {
-                        if (!_isSubmitting) _submit();
-                      },
-                      decoration: const InputDecoration(
-                        labelText: 'Password',
-                        border: OutlineInputBorder(),
-                      ),
-                      validator: (value) {
-                        final password = value ?? '';
-                        if (password.isEmpty) return 'Enter your password.';
-                        if (_isRegistering && password.length < 6) {
-                          return 'Use at least 6 characters.';
-                        }
-                        return null;
-                      },
-                    ),
-                    if (!_isRegistering)
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: TextButton(
-                          onPressed: _isSubmitting ? null : _sendPasswordReset,
-                          child: const Text('Forgot password?'),
-                        ),
-                      )
-                    else
-                      const SizedBox(height: 16),
-                    const SizedBox(height: 8),
-                    FilledButton(
-                      onPressed: _isSubmitting ? null : _submit,
-                      child: _isSubmitting
-                          ? const SizedBox.square(
-                              dimension: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : Text(_isRegistering ? 'Create account' : 'Sign in'),
-                    ),
-                    TextButton(
-                      onPressed: _isSubmitting
-                          ? null
-                          : () => setState(
-                              () => _isRegistering = !_isRegistering,
+                    const SizedBox(height: 24),
+                    AppPanel(
+                      padding: const EdgeInsets.all(20),
+                      child: Form(
+                        key: _formKey,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              title,
+                              style: Theme.of(context).textTheme.headlineSmall,
                             ),
-                      child: Text(
-                        _isRegistering
-                            ? 'Already have an account? Sign in'
-                            : 'New to Byahe Ping? Create an account',
+                            const SizedBox(height: 18),
+                            if (_isRegistering) ...[
+                              TextFormField(
+                                controller: _displayNameController,
+                                textCapitalization: TextCapitalization.words,
+                                textInputAction: TextInputAction.next,
+                                decoration: const InputDecoration(
+                                  labelText: 'Name',
+                                  prefixIcon: Icon(Icons.person_outline),
+                                ),
+                                validator: (value) {
+                                  final name = value?.trim() ?? '';
+                                  if (name.isEmpty) return 'Name is required.';
+                                  if (name.length > 100) {
+                                    return 'Name must be 100 characters or fewer.';
+                                  }
+                                  return null;
+                                },
+                              ),
+                              const SizedBox(height: 14),
+                            ],
+                            TextFormField(
+                              controller: _emailController,
+                              keyboardType: TextInputType.emailAddress,
+                              textInputAction: TextInputAction.next,
+                              autofillHints: const [AutofillHints.email],
+                              decoration: const InputDecoration(
+                                labelText: 'Email',
+                                prefixIcon: Icon(Icons.mail_outline),
+                              ),
+                              validator: (value) {
+                                final email = value?.trim() ?? '';
+                                if (email.isEmpty || !email.contains('@')) {
+                                  return 'A valid email address is required.';
+                                }
+                                return null;
+                              },
+                            ),
+                            const SizedBox(height: 14),
+                            TextFormField(
+                              controller: _passwordController,
+                              obscureText: true,
+                              textInputAction: TextInputAction.done,
+                              autofillHints: [
+                                _isRegistering
+                                    ? AutofillHints.newPassword
+                                    : AutofillHints.password,
+                              ],
+                              onFieldSubmitted: (_) {
+                                if (!_isSubmitting) _submit();
+                              },
+                              decoration: const InputDecoration(
+                                labelText: 'Password',
+                                prefixIcon: Icon(Icons.lock_outline),
+                              ),
+                              validator: (value) {
+                                final password = value ?? '';
+                                if (password.isEmpty) {
+                                  return 'Password is required.';
+                                }
+                                if (_isRegistering && password.length < 6) {
+                                  return 'Password must contain at least 6 characters.';
+                                }
+                                return null;
+                              },
+                            ),
+                            if (!_isRegistering)
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: TextButton(
+                                  onPressed: _isSubmitting
+                                      ? null
+                                      : _sendPasswordReset,
+                                  child: const Text('Reset password'),
+                                ),
+                              )
+                            else
+                              const SizedBox(height: 12),
+                            const SizedBox(height: 8),
+                            FilledButton(
+                              onPressed: _isSubmitting ? null : _submit,
+                              child: _isSubmitting
+                                  ? const SizedBox.square(
+                                      dimension: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : Text(
+                                      _isRegistering
+                                          ? 'Create account'
+                                          : 'Sign in',
+                                    ),
+                            ),
+                            const SizedBox(height: 4),
+                            TextButton(
+                              onPressed: _isSubmitting
+                                  ? null
+                                  : () => setState(
+                                      () => _isRegistering = !_isRegistering,
+                                    ),
+                              child: Text(
+                                _isRegistering
+                                    ? 'Sign in to an existing account'
+                                    : 'Create a new account',
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ],

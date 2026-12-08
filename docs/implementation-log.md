@@ -151,8 +151,8 @@ This log records implementation decisions and validation for Byahe Ping.
   identifiers, direction, endpoints, and lifecycle status; continuous GPS
   coordinates are not uploaded.
 - Added ODbL / Database Contents License and OpenStreetMap attribution and
-  described the dataset's inferred-geometry limitations in the app and
-  `docs/jeepney-routes.md`. No packages were added.
+  described the dataset's inferred-geometry limitations in the app. No
+  packages were added.
 - Validation: `flutter analyze`, all Flutter tests, Android debug APK build,
   `git diff --check`, and Firestore emulator rule loading passed. Emulator
   validation required JDK 25 because the default JDK 17 is unsupported by the

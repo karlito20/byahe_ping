@@ -43,7 +43,7 @@ class AlertNotificationService {
     return _show(
       id: 1,
       title: 'Destination nearby',
-      body: 'You are ${distanceMeters.round()} m from your destination.',
+      body: 'Distance to destination: ${distanceMeters.round()} m.',
       soundEnabled: soundEnabled,
       vibrationEnabled: vibrationEnabled,
     );
@@ -57,7 +57,7 @@ class AlertNotificationService {
     return _show(
       id: 2,
       title: 'Route deviation detected',
-      body: 'You are ${distanceMeters.round()} m from your saved route.',
+      body: 'Distance from saved route: ${distanceMeters.round()} m.',
       soundEnabled: soundEnabled,
       vibrationEnabled: vibrationEnabled,
     );

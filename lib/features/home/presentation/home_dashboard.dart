@@ -1,6 +1,7 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/app_widgets.dart';
 import '../../premium/presentation/premium_screen.dart';
 import '../../routes/presentation/route_planner_screen.dart';
 import '../../routes/presentation/saved_routes_screen.dart';
@@ -15,31 +16,52 @@ class HomeDashboard extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Byahe Ping')),
       body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 480),
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+          children: [
+            Text(
+              'Commute planning',
+              style: Theme.of(context).textTheme.headlineLarge,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Route planning and location monitoring.',
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+            const SizedBox(height: 24),
+            AppPanel(
+              padding: const EdgeInsets.all(20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Icon(
-                    Icons.directions_transit,
-                    size: 64,
-                    color: Theme.of(context).colorScheme.primary,
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.near_me_outlined,
+                        color: Theme.of(context).colorScheme.primary,
+                        size: 28,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Start a commute',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                            Text(
+                              user.email ?? 'Account',
+                              style: Theme.of(context).textTheme.bodySmall,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Where are you headed?',
-                    style: Theme.of(context).textTheme.headlineSmall,
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Signed in as ${user.email ?? 'your account'}',
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 32),
+                  const SizedBox(height: 18),
                   FilledButton.icon(
                     onPressed: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
@@ -47,36 +69,57 @@ class HomeDashboard extends StatelessWidget {
                       ),
                     ),
                     icon: const Icon(Icons.add_road),
-                    label: const Text('Plan a route'),
+                    label: const Text('Start commute'),
                   ),
-                  const SizedBox(height: 12),
-                  OutlinedButton.icon(
-                    onPressed: () => Navigator.of(context).push(
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+            AppSectionHeading(
+              title: 'Commute management',
+              description:
+                  'Saved destinations and premium feature information.',
+            ),
+            const SizedBox(height: 12),
+            AppPanel(
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: Icon(
+                      Icons.bookmark_outline,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                    title: const Text('Saved routes'),
+                    subtitle: const Text(
+                      'Stored destinations for route planning',
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
                         builder: (_) => SavedRoutesScreen(userId: user.uid),
                       ),
                     ),
-                    icon: const Icon(Icons.bookmark_outline),
-                    label: const Text('Browse saved routes'),
                   ),
-                  const SizedBox(height: 20),
-                  Card(
-                    child: ListTile(
-                      leading: const Icon(Icons.workspace_premium_outlined),
-                      title: const Text('Byahe Ping Premium'),
-                      subtitle: const Text('Explore planned premium features'),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => const PremiumScreen(),
-                        ),
+                  const Divider(height: 1, indent: 56),
+                  ListTile(
+                    leading: Icon(
+                      Icons.workspace_premium_outlined,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                    title: const Text('Byahe Ping Premium'),
+                    subtitle: const Text('Planned premium features'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const PremiumScreen(),
                       ),
                     ),
                   ),
                 ],
               ),
             ),
-          ),
+          ],
         ),
       ),
     );

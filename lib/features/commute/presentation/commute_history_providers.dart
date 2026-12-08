@@ -16,3 +16,13 @@ final commuteHistoryProvider =
     >((ref, userId) {
       return ref.watch(commuteHistoryRepositoryProvider).watchHistory(userId);
     });
+
+final commuteHistoryAlertEventsProvider =
+    StreamProvider.family<
+      List<QueryDocumentSnapshot<Map<String, dynamic>>>,
+      ({String userId, String commuteId})
+    >((ref, key) {
+      return ref
+          .watch(commuteHistoryRepositoryProvider)
+          .watchAlertEvents(key.userId, key.commuteId);
+    });

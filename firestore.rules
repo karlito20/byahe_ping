@@ -47,12 +47,15 @@ service cloud.firestore {
       }
 
       match /settings/{settingId} {
-        allow get: if ownsUser(userId) && settingId == 'alerts';
+        allow get: if ownsUser(userId)
+          && settingId in ['alerts', 'appearance'];
         allow list, delete: if false;
         allow create, update: if ownsUser(userId)
-          && settingId == 'alerts'
-          && validAlertSettings(request.resource.data)
-          && request.resource.data.updatedAt == request.time;
+          && request.resource.data.updatedAt == request.time
+          && ((settingId == 'alerts'
+                && validAlertSettings(request.resource.data))
+            || (settingId == 'appearance'
+                && validAppearanceSettings(request.resource.data)));
       }
 
       match /activeCommutes/{commuteId} {
@@ -73,7 +76,17 @@ service cloud.firestore {
           && validCommuteHistory(request.resource.data)
           && request.resource.data.endedAt == request.time
           && request.resource.data.createdAt == request.time;
-        allow update, delete: if false;
+        allow update: if false;
+        allow delete: if ownsUser(userId);
+
+        match /alerts/{alertId} {
+          allow get, list: if ownsUser(userId);
+          allow create: if ownsUser(userId)
+            && existsAfter(/databases/$(database)/documents/users/$(userId)/commuteHistory/$(commuteId))
+            && validCommuteAlertEvent(request.resource.data);
+          allow update: if false;
+          allow delete: if ownsUser(userId);
+        }
       }
     }
 
@@ -95,14 +108,10 @@ service cloud.firestore {
           'origin',
           'destination',
           'geometry',
+          'viaPoints',
           'distanceMeters',
-          'durationSeconds',
           'createdAt',
-          'updatedAt',
-          'jeepneyRouteId',
-          'jeepneyRouteNumber',
-          'jeepneyRouteName',
-          'jeepneyDirection'
+          'updatedAt'
         ])
         && data.keys().hasAll([
           'name',
@@ -110,7 +119,6 @@ service cloud.firestore {
           'destination',
           'geometry',
           'distanceMeters',
-          'durationSeconds',
           'createdAt',
           'updatedAt'
         ])
@@ -122,37 +130,12 @@ service cloud.firestore {
         && data.geometry is list
         && data.geometry.size() >= 2
         && data.geometry.size() <= 3000
+        && (!data.keys().hasAny(['viaPoints'])
+          || (data.viaPoints is list && data.viaPoints.size() <= 5))
         && data.distanceMeters is number
         && data.distanceMeters > 0
-        && data.durationSeconds is number
-        && data.durationSeconds >= 0
         && data.createdAt is timestamp
-        && data.updatedAt is timestamp
-        && (!data.keys().hasAny([
-            'jeepneyRouteId',
-            'jeepneyRouteNumber',
-            'jeepneyRouteName',
-            'jeepneyDirection'
-          ])
-          || (data.keys().hasAll([
-                'jeepneyRouteId',
-                'jeepneyRouteNumber',
-                'jeepneyRouteName',
-                'jeepneyDirection'
-              ])
-              && data.jeepneyRouteId is string
-              && data.jeepneyRouteId.size() > 0
-              && data.jeepneyRouteId.size() <= 150
-              && data.jeepneyRouteNumber is string
-              && data.jeepneyRouteNumber.size() > 0
-              && data.jeepneyRouteNumber.size() <= 40
-              && data.jeepneyRouteName is string
-              && data.jeepneyRouteName.size() > 0
-              && data.jeepneyRouteName.size() <= 150
-              && data.jeepneyDirection in [
-                'listedGeometry',
-                'reverseGeometry'
-              ]));
+        && data.updatedAt is timestamp;
     }
 
     function validAlertSettings(data) {
@@ -186,6 +169,13 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function validAppearanceSettings(data) {
+      return data.keys().hasOnly(['themeMode', 'updatedAt'])
+        && data.keys().hasAll(['themeMode', 'updatedAt'])
+        && data.themeMode in ['system', 'light', 'dark']
+        && data.updatedAt is timestamp;
+    }
+
     function validCommuteHistory(data) {
       return data.keys().hasOnly([
           'routeId',
@@ -197,14 +187,13 @@ service cloud.firestore {
           'distanceMeters',
           'createdAt',
           'savedRouteId',
-          'routeNumber',
-          'selectedDirection',
           'commuteStatus',
           'startCoordinates',
-          'destinationCoordinates'
+          'destinationCoordinates',
+          'geometry',
+          'viaPoints'
         ])
         && data.keys().hasAll([
-          'routeId',
           'routeName',
           'startedAt',
           'endedAt',
@@ -212,20 +201,23 @@ service cloud.firestore {
           'alertCount',
           'distanceMeters',
           'createdAt',
-          'savedRouteId',
           'commuteStatus',
           'startCoordinates',
-          'destinationCoordinates'
+          'destinationCoordinates',
+          'geometry',
+          'viaPoints'
         ])
-        && data.routeId is string
-        && data.routeId.size() > 0
-        && data.routeId.size() <= 150
-        && data.savedRouteId is string
-        && data.savedRouteId.size() > 0
-        && data.savedRouteId.size() <= 150
+        && (!data.keys().hasAny(['routeId', 'savedRouteId'])
+          || (data.keys().hasAll(['routeId', 'savedRouteId'])
+              && data.routeId is string
+              && data.routeId.size() > 0
+              && data.routeId.size() <= 150
+              && data.savedRouteId is string
+              && data.savedRouteId.size() > 0
+              && data.savedRouteId.size() <= 150))
         && data.routeName is string
         && data.routeName.size() > 0
-        && data.routeName.size() <= 60
+        && data.routeName.size() <= 200
         && data.startedAt is timestamp
         && data.endedAt is timestamp
         && data.durationSeconds is int
@@ -238,15 +230,31 @@ service cloud.firestore {
         && data.commuteStatus == 'completed'
         && validCoordinate(data.startCoordinates)
         && validCoordinate(data.destinationCoordinates)
-        && (!data.keys().hasAny(['routeNumber'])
-          || (data.routeNumber is string
-              && data.routeNumber.size() > 0
-              && data.routeNumber.size() <= 40))
-        && (!data.keys().hasAny(['selectedDirection'])
-          || data.selectedDirection in [
-            'listedGeometry',
-            'reverseGeometry'
-          ]);
+        && data.geometry is list
+        && data.geometry.size() >= 2
+        && data.geometry.size() <= 3000
+        && data.viaPoints is list
+        && data.viaPoints.size() <= 5;
+    }
+
+    function validCommuteAlertEvent(data) {
+      return data.keys().hasOnly([
+          'type',
+          'distanceMeters',
+          'coordinates',
+          'occurredAt'
+        ])
+        && data.keys().hasAll([
+          'type',
+          'distanceMeters',
+          'coordinates',
+          'occurredAt'
+        ])
+        && data.type in ['destinationNearby', 'routeDeviation']
+        && data.distanceMeters is number
+        && data.distanceMeters >= 0
+        && validCoordinate(data.coordinates)
+        && data.occurredAt is timestamp;
     }
 
     function validActiveCommute(data) {
@@ -254,44 +262,33 @@ service cloud.firestore {
           'routeId',
           'savedRouteId',
           'routeName',
-          'routeNumber',
-          'selectedDirection',
           'startCoordinates',
           'destinationCoordinates',
           'startedAt',
           'commuteStatus'
         ])
         && data.keys().hasAll([
-          'routeId',
-          'savedRouteId',
           'routeName',
           'startCoordinates',
           'destinationCoordinates',
           'startedAt',
           'commuteStatus'
         ])
-        && data.routeId is string
-        && data.routeId.size() > 0
-        && data.routeId.size() <= 150
-        && data.savedRouteId is string
-        && data.savedRouteId.size() > 0
-        && data.savedRouteId.size() <= 150
+        && (!data.keys().hasAny(['routeId', 'savedRouteId'])
+          || (data.keys().hasAll(['routeId', 'savedRouteId'])
+              && data.routeId is string
+              && data.routeId.size() > 0
+              && data.routeId.size() <= 150
+              && data.savedRouteId is string
+              && data.savedRouteId.size() > 0
+              && data.savedRouteId.size() <= 150))
         && data.routeName is string
         && data.routeName.size() > 0
-        && data.routeName.size() <= 60
+        && data.routeName.size() <= 200
         && validCoordinate(data.startCoordinates)
         && validCoordinate(data.destinationCoordinates)
         && data.startedAt is timestamp
-        && data.commuteStatus in ['active', 'paused']
-        && (!data.keys().hasAny(['routeNumber'])
-          || (data.routeNumber is string
-              && data.routeNumber.size() > 0
-              && data.routeNumber.size() <= 40))
-        && (!data.keys().hasAny(['selectedDirection'])
-          || data.selectedDirection in [
-            'listedGeometry',
-            'reverseGeometry'
-          ]);
+        && data.commuteStatus in ['active', 'paused'];
     }
   }
 }

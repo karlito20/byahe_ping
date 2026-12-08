@@ -34,7 +34,7 @@ void main() {
                   ],
                 },
                 'properties': {
-                  'summary': {'distance': 3200, 'duration': 600},
+                  'summary': {'distance': 3200},
                 },
               },
             ],
@@ -55,7 +55,49 @@ void main() {
         LatLng(14.62, 121.0),
       ]);
       expect(route.distanceMeters, 3200);
-      expect(route.durationSeconds, 600);
+    });
+
+    test('routes through user-selected road preference points', () async {
+      const origin = LatLng(14.6, 120.98);
+      const viaPoint = LatLng(14.61, 120.99);
+      const destination = LatLng(14.62, 121.0);
+      final client = MockClient((request) async {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        expect(body['coordinates'], [
+          [120.98, 14.6],
+          [120.99, 14.61],
+          [121.0, 14.62],
+        ]);
+        expect(body['radiuses'], [null, 35.0, null]);
+        return http.Response(
+          jsonEncode({
+            'features': [
+              {
+                'geometry': {
+                  'coordinates': [
+                    [120.98, 14.6],
+                    [120.99, 14.61],
+                    [121.0, 14.62],
+                  ],
+                },
+                'properties': {
+                  'summary': {'distance': 3200},
+                },
+              },
+            ],
+          }),
+          200,
+        );
+      });
+      final service = OpenRouteService(client: client, apiKey: 'test-key');
+
+      final route = await service.getDrivingRoute(
+        origin: origin,
+        destination: destination,
+        viaPoints: const [viaPoint],
+      );
+
+      expect(route.viaPoints, const [viaPoint]);
     });
 
     test('fails clearly when the local API key is missing', () async {
@@ -98,41 +140,6 @@ void main() {
           ),
         ),
       );
-    });
-  });
-
-  group('OpenRouteService.searchPlaces', () {
-    test('searches the ORS geocoder and parses place coordinates', () async {
-      final client = MockClient((request) async {
-        expect(request.method, 'GET');
-        expect(
-          request.url.origin + request.url.path,
-          'https://api.heigit.org/openrouteservice/geocode/search',
-        );
-        expect(request.url.queryParameters['text'], 'Quezon City');
-        expect(request.url.queryParameters['boundary.country'], 'PH');
-        expect(request.headers['Authorization'], 'test-key');
-        return http.Response(
-          jsonEncode({
-            'features': [
-              {
-                'geometry': {
-                  'coordinates': [121.0437, 14.676],
-                },
-                'properties': {'label': 'Quezon City, Philippines'},
-              },
-            ],
-          }),
-          200,
-        );
-      });
-      final service = OpenRouteService(client: client, apiKey: 'test-key');
-
-      final results = await service.searchPlaces('Quezon City');
-
-      expect(results, hasLength(1));
-      expect(results.single.label, 'Quezon City, Philippines');
-      expect(results.single.location, const LatLng(14.676, 121.0437));
     });
   });
 }
